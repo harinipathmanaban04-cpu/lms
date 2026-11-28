@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Portal-Specific Filter Bars</title>
+  <style>
+    body {
+      background-color: #F7F5EF;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      margin: 0;
+      padding: 32px 24px;
+      color: #151923;
+    }
+    .filter-card {
+      background: white;
+      border: 1px solid #E9E5DF;
+      border-left: 4px solid #85C5C5;
+      border-radius: 12px;
+      padding: 16px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      gap: 14px;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+    }
+    .label {
+      display: block;
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: #747681;
+      margin-bottom: 6px;
+    }
+    .input-box {
+      height: 34px;
+      border-radius: 8px;
+      border: 1px solid #E9E5DF;
+      padding: 0 10px;
+      font-size: 12.5px;
+      color: #151923;
+      background: white;
+      outline: none;
+      box-sizing: border-box;
+    }
+    .section-title {
+      font-size: 16px;
+      font-weight: 800;
+      color: #151923;
+      margin: 0 0 8px 0;
+    }
+  </style>
+</head>
+<body>
+  <div style="max-width: 1100px; margin: 0 auto; display: flex; flex-direction: column; gap: 28px;">
+
+    <!-- 1. TRAINER DASHBOARD FILTER -->
+    <div>
+      <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px;">
+        <h2 class="section-title">Trainer Dashboard Filter</h2>
+        <span style="font-size: 12px; color: #702477; font-weight: 600;">Tailored for course & student progress management</span>
+      </div>
+      <div class="filter-card">
+        <div>
+          <label class="label">From</label>
+          <input type="date" class="input-box" style="width: 145px;" value="2026-11-01">
+        </div>
+        <div>
+          <label class="label">To</label>
+          <input type="date" class="input-box" style="width: 145px;" value="2026-11-24">
+        </div>
+        <div>
+          <label class="label">Course</label>
+          <select class="input-box" style="width: 200px;">
+            <option>All assigned courses</option>
+            <option>Full Stack Development</option>
+          </select>
+        </div>
+        <div>
+          <label class="label">Student Progress</label>
+          <select class="input-box" style="width: 170px;">
+            <option>All progress</option>
+            <option>In progress</option>
+            <option>Completed</option>
+            <option>Not started</option>
+          </select>
+        </div>
+        <button style="height: 34px; padding: 0 12px; border: none; background: transparent; color: #702477; font-size: 12.5px; font-weight: 600; cursor: pointer;">
+          Reset
+        </button>
+      </div>
+    </div>
+
+    <!-- 2. STUDENT DASHBOARD FILTER -->
+    <div>
+      <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px;">
+        <h2 class="section-title">Student Dashboard Filter</h2>
+        <span style="font-size: 12px; color: #702477; font-weight: 600;">Tailored for personal learning & course milestones</span>
+      </div>
+      <div class="filter-card">
+        <div>
+          <label class="label">From</label>
+          <input type="date" class="input-box" style="width: 145px;" value="2026-11-01">
+        </div>
+        <div>
+          <label class="label">To</label>
+          <input type="date" class="input-box" style="width: 145px;" value="2026-11-24">
+        </div>
+        <div>
+          <label class="label">Course</label>
+          <select class="input-box" style="width: 200px;">
+            <option>All enrolled courses</option>
+            <option>Full Stack Development</option>
+          </select>
+        </div>
+        <div>
+          <label class="label">Learning Status</label>
+          <select class="input-box" style="width: 170px;">
+            <option>All statuses</option>
+            <option>In progress</option>
+            <option>Completed</option>
+            <option>Not started</option>
+          </select>
+        </div>
+        <button style="height: 34px; padding: 0 12px; border: none; background: transparent; color: #702477; font-size: 12.5px; font-weight: 600; cursor: pointer;">
+          Reset
+        </button>
+      </div>
+    </div>
+
+  </div>
+</body>
+</html>

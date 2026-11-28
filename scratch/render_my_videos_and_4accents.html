@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>LearnHub Student My Videos & 4-Color Accent Border System</title>
+  <link rel="stylesheet" href="../../client/dist/assets/index-CKCqpmW6.css">
+  <style>
+    :root {
+      --accent-navy: #202333;
+      --accent-teal: #83C9C5;
+      --accent-coral: #F2A18C;
+      --accent-purple: #792A83;
+    }
+    body {
+      background-color: #F7F5EF;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      margin: 0;
+      padding: 24px;
+      color: #151923;
+    }
+    .card-accent-navy::before { background-color: #202333 !important; }
+    .card-accent-teal::before { background-color: #83C9C5 !important; }
+    .card-accent-coral::before { background-color: #F2A18C !important; }
+    .card-accent-purple::before { background-color: #792A83 !important; }
+  </style>
+</head>
+<body>
+  <div style="max-width: 1260px; margin: 0 auto; display: flex; flex-direction: column; gap: 24px;">
+
+    <!-- TOP SECTION: BREADCRUMB & HEADER -->
+    <div style="display: flex; align-items: center; justify-content: space-between;">
+      <div>
+        <div style="display: flex; align-items: center; gap: 8px; font-size: 13px; color: #747681; margin-bottom: 6px;">
+          <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+          <span>Student &gt; <b>My Videos</b></span>
+        </div>
+        <h1 style="font-size: 26px; font-weight: 800; color: #151923; margin: 0;">My Videos</h1>
+        <p style="font-size: 13.5px; color: #747681; margin: 4px 0 0 0;">Videos unlock one by one: pass each video's quiz (4 out of 5) to move on.</p>
+      </div>
+
+      <!-- Right Controls: Dropdown + Capsule Filter -->
+      <div style="display: flex; align-items: center; gap: 12px;">
+        <select class="input" style="width: 170px; height: 42px; min-height: 42px; border-radius: 12px; font-weight: 600; font-size: 13px; background: white;">
+          <option>All Courses</option>
+          <option>Full Stack Development</option>
+        </select>
+        <div class="inline-flex items-center gap-1 p-1 bg-white border border-[#E9E5DF] rounded-full shadow-xs whitespace-nowrap min-h-[42px]">
+          <button style="padding: 6px 14px; border-radius: 9999px; font-size: 12.5px; font-weight: 700; color: #702477; background-color: #F0E4F1; border: none; cursor: pointer;">
+            All
+          </button>
+          <button style="padding: 6px 14px; border-radius: 9999px; font-size: 12.5px; font-weight: 600; color: #747681; background: transparent; border: none; cursor: pointer;">
+            Completed
+          </button>
+          <button style="padding: 6px 14px; border-radius: 9999px; font-size: 12.5px; font-weight: 600; color: #747681; background: transparent; border: none; cursor: pointer;">
+            Locked
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- FILTER BAR CONTAINER (Second Picture Request) -->
+    <div class="card card-accent-teal" style="background: white; border-radius: 14px; border: 1px solid #E9E5DF; padding: 14px 18px; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 14px; box-shadow: 0 2px 8px rgba(21,25,35,0.04);">
+      <div>
+        <label style="display: block; font-size: 11px; font-weight: 700; color: #747681; margin-bottom: 4px;">From</label>
+        <input type="text" value="dd-mm-yyyy" style="width: 140px; height: 36px; padding: 0 10px; border-radius: 10px; border: 1px solid #E9E5DF; font-size: 12px; color: #151923; background: #fff;" />
+      </div>
+      <div>
+        <label style="display: block; font-size: 11px; font-weight: 700; color: #747681; margin-bottom: 4px;">To</label>
+        <input type="text" value="dd-mm-yyyy" style="width: 140px; height: 36px; padding: 0 10px; border-radius: 10px; border: 1px solid #E9E5DF; font-size: 12px; color: #151923; background: #fff;" />
+      </div>
+      <div>
+        <label style="display: block; font-size: 11px; font-weight: 700; color: #747681; margin-bottom: 4px;">Course</label>
+        <select style="width: 160px; height: 36px; padding: 0 10px; border-radius: 10px; border: 1px solid #E9E5DF; font-size: 12px; font-weight: 600; color: #151923; background: #fff;">
+          <option>All courses</option>
+          <option>Full Stack Development</option>
+        </select>
+      </div>
+      <div>
+        <label style="display: block; font-size: 11px; font-weight: 700; color: #747681; margin-bottom: 4px;">Trainer</label>
+        <select style="width: 160px; height: 36px; padding: 0 10px; border-radius: 10px; border: 1px solid #E9E5DF; font-size: 12px; font-weight: 600; color: #151923; background: #fff;">
+          <option>All trainers</option>
+          <option>Geetha</option>
+        </select>
+      </div>
+      <div>
+        <label style="display: block; font-size: 11px; font-weight: 700; color: #747681; margin-bottom: 4px;">Team</label>
+        <select style="width: 160px; height: 36px; padding: 0 10px; border-radius: 10px; border: 1px solid #E9E5DF; font-size: 12px; font-weight: 600; color: #151923; background: #fff;">
+          <option>All teams</option>
+        </select>
+      </div>
+    </div>
+
+    <!-- MAIN FULL-WIDTH CONTENT AREA (Course & Lessons) -->
+    <div style="display: flex; flex-direction: column; gap: 24px;">
+      
+      <!-- MAIN COURSE CARD (With purple left accent side border restored) -->
+      <div class="card card-accent-purple" style="background: white; padding: 24px 28px; border-radius: 16px; border: 1px solid #E9E5DF; box-shadow: 0 2px 8px rgba(21,25,35,0.04);">
+        <!-- Course Header -->
+        <div style="display: flex; align-items: center; justify-content: space-between; padding-bottom: 16px; border-bottom: 1px solid #E9E5DF;">
+          <div>
+            <h2 style="font-size: 20px; font-weight: 800; color: #151923; margin: 0;">Full Stack Development</h2>
+            <p style="font-size: 13px; color: #747681; margin: 4px 0 0 0;">1/1 videos completed</p>
+          </div>
+          <span style="display: inline-flex; align-items: center; padding: 4px 14px; border-radius: 9999px; font-size: 12px; font-weight: 700; background-color: #E2F5F1; color: #0E5E64; border: 1px solid rgba(139,201,200,0.3);">
+            100% Completed
+          </span>
+        </div>
+
+        <!-- Chapter 1 Heading Strip -->
+        <div style="margin-top: 20px;">
+          <div style="background-color: #F7F5EF; padding: 10px 16px; border-radius: 8px; border: 1px solid rgba(233,229,223,0.7); margin-bottom: 16px;">
+            <span style="font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: #151923;">
+              CHAPTER 1 &middot; HTML FUNDAMENTALS
+            </span>
+          </div>
+
+          <!-- Video Lesson Row (Compact Video View) -->
+          <div style="padding: 16px 20px; border-radius: 14px; border: 1px solid #E9E5DF; background: white; display: flex; gap: 20px; align-items: stretch;">
+            <!-- Left: Video Thumbnail (Reduced Compact Size ~240px x 140px) -->
+            <div style="position: relative; width: 245px; height: 140px; background-color: #1E202E; border-radius: 12px; overflow: hidden; flex-shrink: 0; padding: 10px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: space-between; border: 1px solid rgba(255,255,255,0.08);">
+              <!-- Top-left Completed Badge -->
+              <div style="position: relative; z-index: 2;">
+                <span style="display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 9999px; font-size: 10.5px; font-weight: 700; background-color: #E6F4EA; color: #137333;">
+                  <svg width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path d="M20 6L9 17l-5-5"/></svg>
+                  Completed
+                </span>
+              </div>
+
+              <!-- Code Preview Mockup in Background -->
+              <div style="position: absolute; inset: 0; padding: 32px 10px 8px 10px; font-family: monospace; font-size: 9px; line-height: 1.35; color: #94A3B8; opacity: 0.65; pointer-events: none; overflow: hidden;">
+                <p style="color: #F472B6; margin: 0;">&lt;html&gt;</p>
+                <p style="color: #94A3B8; margin: 0; padding-left: 6px;">&lt;body charset="utf-8"&gt;</p>
+                <p style="color: #93C5FD; margin: 0; padding-left: 12px;">&lt;body charset="content"&gt;</p>
+                <p style="color: #FDE68A; margin: 0; padding-left: 18px;">&lt;main charset="nl"&gt;</p>
+                <p style="color: #6EE7B7; margin: 0; padding-left: 24px;">&lt;link page="all" /&gt;</p>
+                <p style="color: #D8B4FE; margin: 0; padding-left: 24px;">&lt;title&gt;Project&lt;/title&gt;</p>
+                <p style="color: #67E8F9; margin: 0; padding-left: 24px;">&lt;h1 name="test"&gt;</p>
+                <p style="color: #E2E8F0; margin: 0; padding-left: 30px;">&lt;p&gt;Animation code&lt;/p&gt;</p>
+                <p style="color: #F472B6; margin: 0; padding-left: 6px;">&lt;/body&gt;</p>
+                <p style="color: #F472B6; margin: 0;">&lt;/html&gt;</p>
+              </div>
+
+              <!-- Centered Circular Play Button -->
+              <div style="position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,0.2);">
+                <span style="height: 38px; width: 38px; border-radius: 9999px; background: rgba(255,255,255,0.92); color: #151923; display: grid; place-items: center; box-shadow: 0 4px 12px rgba(0,0,0,0.3); cursor: pointer;">
+                  <svg width="16" height="16" fill="currentColor" viewBox="0 0 24 24" style="margin-left: 2px;"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+                </span>
+              </div>
+
+              <!-- Bottom-right Duration -->
+              <div style="position: relative; z-index: 2; align-self: flex-end;">
+                <span style="padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: 600; background: rgba(0,0,0,0.75); color: white;">
+                  0:05
+                </span>
+              </div>
+            </div>
+
+            <!-- Right: Video Lesson Details -->
+            <div style="flex: 1; display: flex; flex-direction: column; justify-content: space-between; padding: 2px 0;">
+              <div>
+                <h3 style="font-size: 16.5px; font-weight: 800; color: #151923; margin: 0; line-height: 1.35;">
+                  Animating HTML webpage structure 2a2dc6ea
+                </h3>
+
+                <!-- Badges Row -->
+                <div style="display: flex; gap: 8px; margin-top: 8px;">
+                  <span style="display: inline-flex; align-items: center; padding: 3px 10px; border-radius: 6px; font-size: 11px; font-weight: 600; background-color: #E2F5F1; color: #0E5E64; border: 1px solid rgba(139,201,200,0.3);">
+                    Quiz Passed: 5/5
+                  </span>
+                  <span style="display: inline-flex; align-items: center; padding: 3px 10px; border-radius: 6px; font-size: 11px; font-weight: 600; background-color: #F0E5F1; color: #702477; border: 1px solid rgba(112,36,119,0.2);">
+                    Pass Mark: 4/5
+                  </span>
+                </div>
+
+                <!-- Purple Progress Bar -->
+                <div style="margin-top: 12px; display: flex; align-items: center; gap: 12px;">
+                  <div style="flex: 1; height: 6px; border-radius: 9999px; background-color: #E9E5DF; overflow: hidden;">
+                    <div style="width: 100%; height: 100%; background-color: #702477; border-radius: 9999px;"></div>
+                  </div>
+                  <span style="font-size: 11.5px; font-weight: 700; color: #151923;">100%</span>
+                </div>
+              </div>
+
+              <!-- Action Buttons: Rewatch Video (Navy) + Review Quiz (Soft Purple) -->
+              <div style="margin-top: 14px; display: flex; gap: 10px;">
+                <button class="btn-quick" style="padding: 7px 16px; font-size: 12.5px; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; background: #172033; color: white; border-radius: 10px; border: none; cursor: pointer;">
+                  <svg width="12" height="12" fill="currentColor" viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+                  Rewatch Video
+                </button>
+                <button class="btn-soft" style="padding: 7px 16px; font-size: 12.5px; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; background: #F0E5F1; color: #702477; border: 1px solid rgba(112,36,119,0.3); border-radius: 10px; cursor: pointer;">
+                  Review Quiz
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- SECTION 3: EXACT 4 REFERENCE CARD ACCENTS (Image 2 Match: Navy, Teal, Coral, Purple) -->
+    <div>
+      <h2 style="font-size: 18px; font-weight: 800; color: #151923; margin: 24px 0 12px 0;">
+        Exact 4 Reference Colors &amp; Rotation System (Image 2 Verification)
+      </h2>
+      <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px;">
+        <!-- Card 1: Dark Navy (#202333) -->
+        <div class="card card-accent-navy" style="background: white; padding: 18px 20px; border-radius: 14px; min-height: 82px; display: flex; align-items: center; gap: 14px;">
+          <span style="height: 38px; width: 38px; border-radius: 10px; background: #EAE6DD; color: #202333; display: grid; place-items: center; flex-shrink: 0;">
+            <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="2.18" ry="2.18"/><line x1="7" y1="2" x2="7" y2="22"/><line x1="17" y1="2" x2="17" y2="22"/><line x1="2" y1="12" x2="22" y2="12"/></svg>
+          </span>
+          <div>
+            <span style="font-size: 20px; font-weight: 800; color: #151923; display: block; line-height: 1;">0</span>
+            <span style="font-size: 12px; font-weight: 600; color: #747681; margin-top: 4px; display: block;">Remaining videos</span>
+          </div>
+        </div>
+
+        <!-- Card 2: Teal (#83C9C5) -->
+        <div class="card card-accent-teal" style="background: white; padding: 18px 20px; border-radius: 14px; min-height: 82px; display: flex; align-items: center; gap: 14px;">
+          <span style="height: 38px; width: 38px; border-radius: 10px; background: #E2F5F1; color: #0E5E64; display: grid; place-items: center; flex-shrink: 0;">
+            <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+          </span>
+          <div>
+            <span style="font-size: 20px; font-weight: 800; color: #151923; display: block; line-height: 1;">1</span>
+            <span style="font-size: 12px; font-weight: 600; color: #747681; margin-top: 4px; display: block;">Passed milestones</span>
+          </div>
+        </div>
+
+        <!-- Card 3: Soft Coral (#F2A18C) -->
+        <div class="card card-accent-coral" style="background: white; padding: 18px 20px; border-radius: 14px; min-height: 82px; display: flex; flex-direction: column; justify-content: center;">
+          <div style="display: flex; align-items: center; gap: 14px;">
+            <span style="height: 38px; width: 38px; border-radius: 10px; background: #FCE5DC; color: #C54E30; display: grid; place-items: center; flex-shrink: 0;">
+              <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg>
+            </span>
+            <div style="flex: 1;">
+              <span style="font-size: 20px; font-weight: 800; color: #151923; display: block; line-height: 1;">100%</span>
+              <span style="font-size: 12px; font-weight: 600; color: #747681; margin-top: 4px; display: block;">Average score</span>
+            </div>
+          </div>
+          <div style="margin-top: 8px; width: 100%; height: 5px; background: #E9E5DF; border-radius: 9999px; overflow: hidden; margin-left: 52px; width: calc(100% - 52px);">
+            <div style="width: 100%; height: 100%; background: #151923; border-radius: 9999px;"></div>
+          </div>
+        </div>
+
+        <!-- Card 4: Deep Purple (#792A83) -->
+        <div class="card card-accent-purple" style="background: white; padding: 18px 20px; border-radius: 14px; min-height: 82px; display: flex; align-items: center; gap: 14px;">
+          <span style="height: 38px; width: 38px; border-radius: 10px; background: #F0E4F1; color: #792A83; display: grid; place-items: center; flex-shrink: 0;">
+            <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="12" cy="8" r="6"/><path d="M15.477 12.89 17 22l-5-3-5 3 1.523-9.11"/></svg>
+          </span>
+          <div>
+            <span style="font-size: 20px; font-weight: 800; color: #151923; display: block; line-height: 1;">0</span>
+            <span style="font-size: 12px; font-weight: 600; color: #747681; margin-top: 4px; display: block;">Verified credentials</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</body>
+</html>

@@ -1,0 +1,40 @@
+node_modules/
+dist/
+.env
+server/.env
+client/.env
+server/uploads/public/*
+server/uploads/private/*
+!server/uploads/.gitkeep
+*.log
+.DS_Store
+.env
+secrets/
+
+
+# Dependencies
+node_modules/
+**/node_modules/
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+**/.env
+**/.env.*
+
+# Build files
+dist/
+build/
+coverage/
+
+# Logs
+*.log
+npm-debug.log*
+
+# System files
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/

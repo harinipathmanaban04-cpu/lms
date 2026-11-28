@@ -1,0 +1,53 @@
+import {
+  Atom,
+  Award,
+  BarChart3,
+  BookOpen,
+  CheckCircle2,
+  Code2,
+  Compass,
+  Cpu,
+  Layers,
+  Layout,
+  Megaphone,
+  MessageCircle,
+  MessageSquare,
+  PenTool,
+  PlayCircle,
+  Server,
+  ShieldCheck,
+  Smartphone,
+  TabletSmartphone,
+  Terminal,
+  Users,
+  Video,
+} from 'lucide-react';
+
+export const LANDING_ICONS = {
+  Atom,
+  Award,
+  BarChart3,
+  BookOpen,
+  CheckCircle2,
+  Code2,
+  Compass,
+  Cpu,
+  Layers,
+  Layout,
+  Megaphone,
+  MessageCircle,
+  MessageSquare,
+  PenTool,
+  PlayCircle,
+  Server,
+  ShieldCheck,
+  Smartphone,
+  TabletSmartphone,
+  Terminal,
+  Users,
+  Video,
+};
+
+export function getLandingIcon(key, fallback = Code2) {
+  return LANDING_ICONS[key] || fallback;
+}

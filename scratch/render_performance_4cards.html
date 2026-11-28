@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>LearnHub Student My Performance - 4 Solid Stat Cards With Icons</title>
+  <style>
+    body {
+      background-color: #F7F5EF;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      margin: 0;
+      padding: 32px 24px;
+      color: #151923;
+    }
+  </style>
+</head>
+<body>
+  <div style="max-width: 1260px; margin: 0 auto; display: flex; flex-direction: column; gap: 24px;">
+
+    <!-- TOP SECTION: HEADER & CONTROLS -->
+    <div style="display: flex; align-items: center; justify-content: space-between;">
+      <div>
+        <h1 style="font-size: 26px; font-weight: 800; color: #151923; margin: 0;">My Performance</h1>
+        <p style="font-size: 13.5px; color: #747681; margin: 4px 0 0 0;">Comprehensive overview of your course progress, quiz scores, assignment evaluations, and marks.</p>
+      </div>
+
+      <div style="display: flex; align-items: center; gap: 10px;">
+        <select style="width: 180px; height: 38px; border-radius: 12px; font-weight: 600; font-size: 13px; background: white; border: 1px solid #E9E5DF; padding: 0 12px;">
+          <option>All enrolled courses</option>
+          <option>Full Stack Development</option>
+        </select>
+        <button style="height: 38px; padding: 0 16px; border-radius: 12px; font-size: 13px; font-weight: 700; color: #151923; background: white; border: 1px solid #E9E5DF; display: inline-flex; align-items: center; gap: 6px; cursor: pointer;">
+          Refresh
+        </button>
+      </div>
+    </div>
+
+    <!-- FOUR SOLID STATISTIC CARDS (All with proper circular icon badges) -->
+    <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px;">
+      
+      <!-- Card 1: Video Completion (Purple) -->
+      <div style="background-color: #702477; color: white; border-radius: 14px; padding: 18px; box-shadow: 0 2px 8px rgba(112,36,119,0.18); min-height: 82px; display: flex; flex-direction: column; justify-content: space-between;">
+        <div style="display: flex; align-items: flex-start; justify-content: space-between;">
+          <span style="font-size: 26px; font-weight: 800; letter-spacing: -0.02em; line-height: 1;">50%</span>
+          <span style="width: 28px; height: 28px; border-radius: 9999px; background: rgba(255,255,255,0.2); display: flex; align-items: center; justify-content: center;">
+            <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect width="20" height="20" x="2" y="2" rx="2.18" ry="2.18"/><path d="M7 2v20"/><path d="M17 2v20"/><path d="M2 12h20"/><path d="M2 7h5"/><path d="M2 17h5"/><path d="M17 17h5"/><path d="M17 7h5"/></svg>
+          </span>
+        </div>
+        <div style="margin-top: 10px;">
+          <p style="font-size: 13px; font-weight: 600; color: rgba(255,255,255,0.95); margin: 0; line-height: 1.2;">Video Completion</p>
+          <p style="font-size: 11px; color: rgba(255,255,255,0.8); margin: 2px 0 0 0;">1 of 2 videos watched</p>
+        </div>
+      </div>
+
+      <!-- Card 2: Quiz Completion (Teal) -->
+      <div style="background-color: #85C5C5; color: white; border-radius: 14px; padding: 18px; box-shadow: 0 2px 8px rgba(133,197,197,0.18); min-height: 82px; display: flex; flex-direction: column; justify-content: space-between;">
+        <div style="display: flex; align-items: flex-start; justify-content: space-between;">
+          <span style="font-size: 26px; font-weight: 800; letter-spacing: -0.02em; line-height: 1;">1 Passed</span>
+          <span style="width: 28px; height: 28px; border-radius: 9999px; background: rgba(255,255,255,0.2); display: flex; align-items: center; justify-content: center;">
+            <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.45 1-1 1H7c-.55 0-1-.45-1-1v-2.34"/><path d="M18 14.66V17c0 .55-.45 1-1 1h-2c-.55 0-1-.45-1-1v-2.34"/><path d="M6 4h12v7a6 6 0 0 1-12 0V4Z"/></svg>
+          </span>
+        </div>
+        <div style="margin-top: 10px;">
+          <p style="font-size: 13px; font-weight: 600; color: rgba(255,255,255,0.95); margin: 0; line-height: 1.2;">Quiz Completion</p>
+          <p style="font-size: 11px; color: rgba(255,255,255,0.8); margin: 2px 0 0 0;">1 attempts · 100% avg score</p>
+        </div>
+      </div>
+
+      <!-- Card 3: Assignment Completion (Coral) -->
+      <div style="background-color: #FF7652; color: white; border-radius: 14px; padding: 18px; box-shadow: 0 2px 8px rgba(255,118,82,0.18); min-height: 82px; display: flex; flex-direction: column; justify-content: space-between;">
+        <div style="display: flex; align-items: flex-start; justify-content: space-between;">
+          <span style="font-size: 26px; font-weight: 800; letter-spacing: -0.02em; line-height: 1;">1 / 1</span>
+          <span style="width: 28px; height: 28px; border-radius: 9999px; background: rgba(255,255,255,0.2); display: flex; align-items: center; justify-content: center;">
+            <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/><path d="M9 12h6"/><path d="M9 16h6"/></svg>
+          </span>
+        </div>
+        <div style="margin-top: 10px;">
+          <p style="font-size: 13px; font-weight: 600; color: rgba(255,255,255,0.95); margin: 0; line-height: 1.2;">Assignment Completion</p>
+          <p style="font-size: 11px; color: rgba(255,255,255,0.8); margin: 2px 0 0 0;">1 evaluated of 1 assigned</p>
+        </div>
+      </div>
+
+      <!-- Card 4: Overall Status (Navy) -->
+      <div style="background-color: #171C2B; color: white; border-radius: 14px; padding: 18px; box-shadow: 0 2px 8px rgba(23,28,43,0.18); min-height: 82px; display: flex; flex-direction: column; justify-content: space-between;">
+        <div style="display: flex; align-items: flex-start; justify-content: space-between;">
+          <span style="font-size: 26px; font-weight: 800; letter-spacing: -0.02em; line-height: 1;">In Progress</span>
+          <span style="width: 28px; height: 28px; border-radius: 9999px; background: rgba(255,255,255,0.2); display: flex; align-items: center; justify-content: center;">
+            <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="12" cy="8" r="6"/><path d="M15.477 12.89 17 22l-5-3-5 3 1.523-9.11"/></svg>
+          </span>
+        </div>
+        <div style="margin-top: 10px;">
+          <p style="font-size: 13px; font-weight: 600; color: rgba(255,255,255,0.95); margin: 0; line-height: 1.2;">Overall Status</p>
+          <p style="font-size: 11px; color: rgba(255,255,255,0.8); margin: 2px 0 0 0;">88% combined performance</p>
+        </div>
+      </div>
+
+    </div>
+
+  </div>
+</body>
+</html>

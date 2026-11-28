@@ -1,0 +1,13 @@
+{
+  "watch": ["."],
+  "ext": "js,json,mjs",
+  "ignore": [
+    "node_modules/**",
+    "uploads/**",
+    "tests/**",
+    "*.log"
+  ],
+  "delay": "500",
+  "killTimeout": 3000,
+  "verbose": false
+}
