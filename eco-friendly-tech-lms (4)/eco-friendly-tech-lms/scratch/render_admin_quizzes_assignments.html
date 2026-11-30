@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Admin Portal - Quizzes & Assignments Solid Cards</title>
+  <style>
+    body {
+      background-color: #F7F5EF;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      margin: 0;
+      padding: 32px 24px;
+      color: #151923;
+    }
+    .card-purple {
+      background-color: #702477;
+      color: white;
+      border-radius: 14px;
+      padding: 16px;
+      box-shadow: 0 2px 8px rgba(112,36,119,0.18);
+      min-height: 80px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    .card-teal {
+      background-color: #85C5C5;
+      color: white;
+      border-radius: 14px;
+      padding: 16px;
+      box-shadow: 0 2px 8px rgba(133,197,197,0.18);
+      min-height: 80px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    .card-coral {
+      background-color: #FF7652;
+      color: white;
+      border-radius: 14px;
+      padding: 16px;
+      box-shadow: 0 2px 8px rgba(255,118,82,0.18);
+      min-height: 80px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    .card-navy {
+      background-color: #171C2B;
+      color: white;
+      border-radius: 14px;
+      padding: 16px;
+      box-shadow: 0 2px 8px rgba(23,28,43,0.18);
+      min-height: 80px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    .badge-icon {
+      width: 28px;
+      height: 28px;
+      border-radius: 9999px;
+      background: rgba(255,255,255,0.2);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .num {
+      font-size: 24px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      line-height: 1;
+    }
+    .label {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: rgba(255,255,255,0.95);
+      margin: 0;
+      line-height: 1.2;
+    }
+    .hint {
+      font-size: 10px;
+      color: rgba(255,255,255,0.8);
+      margin: 2px 0 0 0;
+    }
+  </style>
+</head>
+<body>
+  <div style="max-width: 1260px; margin: 0 auto; display: flex; flex-direction: column; gap: 32px;">
+
+    <!-- 1. QUIZ MONITORING (4 SOLID CARDS) -->
+    <div>
+      <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px;">
+        <h2 style="font-size: 16px; font-weight: 800; margin: 0;">Admin Quiz Monitoring — 4 Solid Cards</h2>
+        <span style="font-size: 12px; color: #702477; font-weight: 700;">Total Quizzes · Total Attempts · Completed · Pending</span>
+      </div>
+      <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px;">
+        <!-- Card 1: Purple - Total Quizzes -->
+        <div class="card-purple">
+          <div style="display: flex; justify-content: space-between;">
+            <span class="num">3</span>
+            <span class="badge-icon">
+              <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/></svg>
+            </span>
+          </div>
+          <div style="margin-top: 10px;">
+            <p class="label">Total Quizzes</p>
+            <p class="hint">3 published · 0 draft</p>
+          </div>
+        </div>
+
+        <!-- Card 2: Teal - Total Attempts -->
+        <div class="card-teal">
+          <div style="display: flex; justify-content: space-between;">
+            <span class="num">3</span>
+            <span class="badge-icon">
+              <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+            </span>
+          </div>
+          <div style="margin-top: 10px;">
+            <p class="label">Total Attempts</p>
+            <p class="hint">86.7% avg score</p>
+          </div>
+        </div>
+
+        <!-- Card 3: Coral - Completed -->
+        <div class="card-coral">
+          <div style="display: flex; justify-content: space-between;">
+            <span class="num">3</span>
+            <span class="badge-icon">
+              <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2 2 6.477 2 12s4.477 10 10 10z"/><path d="m9 12 2 2 4-4"/></svg>
+            </span>
+          </div>
+          <div style="margin-top: 10px;">
+            <p class="label">Completed</p>
+            <p class="hint">100% pass rate</p>
+          </div>
+        </div>
+
+        <!-- Card 4: Navy - Pending -->
+        <div class="card-navy">
+          <div style="display: flex; justify-content: space-between;">
+            <span class="num">0</span>
+            <span class="badge-icon">
+              <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
+            </span>
+          </div>
+          <div style="margin-top: 10px;">
+            <p class="label">Pending</p>
+            <p class="hint">Awaiting submission</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 2. ASSIGNMENT MONITORING (6 SOLID CARDS) -->
+    <div>
+      <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px;">
+        <h2 style="font-size: 16px; font-weight: 800; margin: 0;">Admin Assignment Monitoring — 6 Solid Cards</h2>
+        <span style="font-size: 12px; color: #702477; font-weight: 700;">Total · Pending · Submitted · Evaluated · Overdue · Resubmission</span>
+      </div>
+      <div style="display: grid; grid-template-columns: repeat(6, 1fr); gap: 14px;">
+        <!-- Card 1: Purple - Total Assignments -->
+        <div class="card-purple">
+          <div style="display: flex; justify-content: space-between;">
+            <span class="num">1</span>
+            <span class="badge-icon">
+              <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></svg>
+            </span>
+          </div>
+          <div style="margin-top: 10px;">
+            <p class="label">Total Assignments</p>
+          </div>
+        </div>
+
+        <!-- Card 2: Teal - Pending -->
+        <div class="card-teal">
+          <div style="display: flex; justify-content: space-between;">
+            <span class="num">0</span>
+            <span class="badge-icon">
+              <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+            </span>
+          </div>
+          <div style="margin-top: 10px;">
+            <p class="label">Pending</p>
+          </div>
+        </div>
+
+        <!-- Card 3: Coral - Submitted -->
+        <div class="card-coral">
+          <div style="display: flex; justify-content: space-between;">
+            <span class="num">1</span>
+            <span class="badge-icon">
+              <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2 2 6.477 2 12s4.477 10 10 10z"/><path d="m9 12 2 2 4-4"/></svg>
+            </span>
+          </div>
+          <div style="margin-top: 10px;">
+            <p class="label">Submitted</p>
+          </div>
+        </div>
+
+        <!-- Card 4: Navy - Evaluated -->
+        <div class="card-navy">
+          <div style="display: flex; justify-content: space-between;">
+            <span class="num">1</span>
+            <span class="badge-icon">
+              <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.45 1-1 1H7c-.55 0-1-.45-1-1v-2.34"/><path d="M18 14.66V17c0 .55-.45 1-1 1h-2c-.55 0-1-.45-1-1v-2.34"/><path d="M6 4h12v7a6 6 0 0 1-12 0V4Z"/></svg>
+            </span>
+          </div>
+          <div style="margin-top: 10px;">
+            <p class="label">Evaluated</p>
+          </div>
+        </div>
+
+        <!-- Card 5: Coral - Overdue -->
+        <div class="card-coral">
+          <div style="display: flex; justify-content: space-between;">
+            <span class="num">0</span>
+            <span class="badge-icon">
+              <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg>
+            </span>
+          </div>
+          <div style="margin-top: 10px;">
+            <p class="label">Overdue</p>
+          </div>
+        </div>
+
+        <!-- Card 6: Purple - Resubmission -->
+        <div class="card-purple">
+          <div style="display: flex; justify-content: space-between;">
+            <span class="num">0</span>
+            <span class="badge-icon">
+              <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
+            </span>
+          </div>
+          <div style="margin-top: 10px;">
+            <p class="label">Resubmission</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</body>
+</html>

@@ -1,0 +1,261 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { Video, Quiz, VideoProgress, QuizAttempt, StudyMaterial } from '../models/Learning.js';
+import { User } from '../models/User.js';
+import { authenticate, requireRole } from '../middleware/auth.js';
+import { uploadVideo, cleanup } from '../middleware/upload.js';
+import { asyncHandler, validate, ApiError, mustId, escapeRegex, pct } from '../utils/http.js';
+import { assertTrainerOwnsCourse, studentIdsOfCourse } from '../services/access.js';
+import { persistFile, deleteStored, sendStored } from '../services/storage.js';
+import { queueVideoQuiz } from '../services/quizJob.js';
+import { assertStudentCanUseVideo } from '../services/learning.js';
+import { notifyUsers } from '../services/notify.js';
+import { logActivity } from '../services/activity.js';
+import { emitToUser, emitToUsers, emitToAdmins } from '../services/realtime.js';
+import { config } from '../config/env.js';
+
+export const trainerVideos = Router();
+export const adminVideos = Router();
+export const streamRouter = Router();
+
+/* ---------------------------------------------------------------- shared publish logic */
+export const questionSchema = z.object({
+  text: z.string().trim().min(5, 'Question text is too short').max(1000),
+  options: z.array(z.string().trim().min(1, 'Options cannot be empty').max(500)).length(4, 'Each question needs exactly 4 options'),
+  correctIndex: z.number().int().min(0).max(3),
+  explanation: z.string().trim().max(1500).optional().default(''),
+}).refine((q) => new Set(q.options.map((o) => o.toLowerCase())).size === 4, { message: 'Answer options must be different from each other' });
+
+export async function publishVideoQuiz(trainer, video) {
+  const quiz = await Quiz.findOne({ video: video._id });
+  if (!quiz || quiz.questions.length !== config.videoQuizSize) throw new ApiError(409, `A video needs a quiz with exactly ${config.videoQuizSize} questions before it can be published`);
+  const bad = quiz.questions.find((q) => q.options.length !== 4 || q.correctIndex == null);
+  if (bad) throw new ApiError(409, 'Fix the incomplete quiz questions first');
+  const first = video.status !== 'published';
+  video.status = 'published';
+  video.publishedAt = video.publishedAt || new Date();
+  quiz.status = 'published';
+  quiz.publishedAt = new Date();
+  await Promise.all([video.save(), quiz.save()]);
+  const students = await studentIdsOfCourse(video.course);
+  const payload = { videoId: String(video._id), quizId: String(quiz._id), courseId: String(video.course), title: video.title };
+  emitToUsers(students, 'video:published', payload);
+  emitToUsers(students, 'quiz:published', payload);
+  emitToAdmins('video:published', payload);
+  if (first) {
+    await notifyUsers(students, { title: 'New video published', body: video.title, type: 'video_published', link: `/student/learn/${video.course}`, sender: trainer._id });
+    await notifyUsers(students, { title: 'New quiz published', body: quiz.title, type: 'quiz_published', link: `/student/learn/${video.course}`, sender: trainer._id });
+  }
+  await logActivity(trainer, 'video_publish', { entity: 'video', entityId: video._id, detail: video.title });
+  return quiz;
+}
+
+export async function unpublishVideoQuiz(trainer, video) {
+  video.status = 'draft';
+  await video.save();
+  const quiz = await Quiz.findOne({ video: video._id });
+  if (quiz) {
+    quiz.status = 'draft';
+    await quiz.save();
+    await QuizAttempt.deleteMany({ quiz: quiz._id, status: 'in_progress' });
+  }
+  emitToUsers(await studentIdsOfCourse(video.course), 'assignment:changed', { type: 'video_unpublished', courseId: String(video.course) });
+  await logActivity(trainer, 'video_unpublish', { entity: 'video', entityId: video._id, detail: video.title });
+}
+
+const safeVideo = (v) => {
+  const o = v.toObject ? v.toObject() : { ...v };
+  if (o.file) o.file = { originalName: o.file.originalName, mime: o.file.mime, size: o.file.size, provider: o.file.provider };
+  if (o._id) o.streamUrl = `/api/videos/${o._id}/stream`;
+  return o;
+};
+
+async function ownVideo(req) {
+  const v = await Video.findById(mustId(req.params.id));
+  if (!v) throw new ApiError(404, 'Video not found');
+  if (String(v.trainer) !== String(req.user._id)) throw new ApiError(403, 'This video belongs to another trainer');
+  return v;
+}
+
+/* ---------------------------------------------------------------- trainer CRUD */
+trainerVideos.use(authenticate, requireRole('trainer'));
+
+trainerVideos.get('/', asyncHandler(async (req, res) => {
+  const filter = { trainer: req.user._id };
+  if (req.query.course) filter.course = mustId(req.query.course);
+  if (req.query.status && ['draft', 'published'].includes(String(req.query.status))) filter.status = String(req.query.status);
+  if (req.query.q) filter.title = new RegExp(escapeRegex(req.query.q), 'i');
+  const videos = await Video.find(filter).populate('course', 'title').sort({ course: 1, sequence: 1 }).limit(500).lean();
+  const quizzes = await Quiz.find({ video: { $in: videos.map((v) => v._id) } }).select('video status questions').lean();
+  res.json({ items: videos.map((v) => {
+    const q = quizzes.find((x) => String(x.video) === String(v._id));
+    return { ...safeVideo(v), file: { originalName: v.file?.originalName, size: v.file?.size, mime: v.file?.mime }, quiz: q ? { _id: q._id, status: q.status, questionCount: q.questions.length } : null };
+  }) });
+}));
+
+const videoMeta = z.object({
+  courseId: z.string(),
+  chapterTitle: z.string().trim().min(1, 'Chapter name is required').max(160),
+  title: z.string().trim().min(1, 'Video title is required').max(200),
+  description: z.string().trim().max(4000).optional().default(''),
+  durationSec: z.preprocess((val) => {
+    const n = Number(val);
+    return !n || n <= 0 ? 60 : n;
+  }, z.number().min(1, 'Enter the video duration').max(60 * 60 * 12).default(60)),
+  transcript: z.string().max(60000).optional().default(''),
+});
+
+// One request per video: the client uploads a batch one by one, so each video gets its own record and its own quiz.
+trainerVideos.post('/', (req, res, next) => uploadVideo(req, res, next), asyncHandler(async (req, res) => {
+  const file = req.file;
+  try {
+    if (!file) throw new ApiError(400, 'Choose a video file to upload');
+    const meta = videoMeta.parse(req.body);
+    await assertTrainerOwnsCourse(req.user._id, mustId(meta.courseId, 'course'));
+    const last = await Video.findOne({ course: meta.courseId }).sort({ sequence: -1 }).select('sequence');
+    const stored = await persistFile(file, { kind: 'video', keepTemp: true });
+    const video = await Video.create({
+      course: meta.courseId, trainer: req.user._id, chapterTitle: meta.chapterTitle, title: meta.title, description: meta.description,
+      durationSec: Math.round(meta.durationSec || 60), transcript: meta.transcript, sequence: (last?.sequence || 0) + 1, file: stored, quizStatus: 'generating',
+    });
+    queueVideoQuiz(video._id, { tempPath: file.path });
+    const payload = safeVideo(video);
+    emitToUser(String(req.user._id), 'video:new', payload);
+    emitToAdmins('video:new', payload);
+    await logActivity(req.user, 'video_upload', { entity: 'video', entityId: video._id, detail: `${video.title} (${meta.chapterTitle})` });
+    res.status(201).json({ video: payload });
+  } catch (e) {
+    await cleanup(file);
+    throw e;
+  }
+}));
+
+trainerVideos.get('/:id', asyncHandler(async (req, res) => {
+  const v = await ownVideo(req);
+  const quiz = await Quiz.findOne({ video: v._id });
+  res.json({ video: { ...safeVideo(v), transcript: v.transcript }, quiz });
+}));
+
+trainerVideos.patch('/:id', validate(videoMeta.omit({ courseId: true }).partial()), asyncHandler(async (req, res) => {
+  const v = await ownVideo(req);
+  Object.assign(v, req.body);
+  if (req.body.durationSec) v.durationSec = Math.round(req.body.durationSec);
+  await v.save();
+  await logActivity(req.user, 'video_update', { entity: 'video', entityId: v._id, detail: v.title });
+  res.json({ video: safeVideo(v) });
+}));
+
+trainerVideos.delete('/:id', asyncHandler(async (req, res) => {
+  const v = await ownVideo(req);
+  const quiz = await Quiz.findOne({ video: v._id });
+  if (quiz) await Promise.all([QuizAttempt.deleteMany({ quiz: quiz._id }), quiz.deleteOne()]);
+  await Promise.all([VideoProgress.deleteMany({ video: v._id }), StudyMaterial.updateMany({ video: v._id }, { $set: { video: null } })]);
+  await deleteStored(v.file);
+  await v.deleteOne();
+  emitToUser(String(req.user._id), 'video:deleted', { videoId: String(v._id), courseId: String(v.course) });
+  emitToAdmins('video:deleted', { videoId: String(v._id), courseId: String(v.course) });
+  emitToUsers(await studentIdsOfCourse(v.course), 'assignment:changed', { type: 'video_deleted', courseId: String(v.course), videoId: String(v._id) });
+  await logActivity(req.user, 'video_delete', { entity: 'video', entityId: v._id, detail: v.title });
+  res.json({ ok: true });
+}));
+
+trainerVideos.post('/:id/publish', asyncHandler(async (req, res) => {
+  const v = await ownVideo(req);
+  await publishVideoQuiz(req.user, v);
+  res.json({ video: safeVideo(v) });
+}));
+trainerVideos.post('/:id/unpublish', asyncHandler(async (req, res) => {
+  const v = await ownVideo(req);
+  await unpublishVideoQuiz(req.user, v);
+  res.json({ video: safeVideo(v) });
+}));
+
+trainerVideos.post('/:id/regenerate', validate(z.object({ transcript: z.string().max(60000).optional() })), asyncHandler(async (req, res) => {
+  const v = await ownVideo(req);
+  if (v.status === 'published') throw new ApiError(409, 'Unpublish the video before regenerating its quiz');
+  if (v.quizStatus === 'generating') throw new ApiError(409, 'Quiz generation is already running');
+  if (req.body.transcript !== undefined) v.transcript = req.body.transcript;
+  v.quizStatus = 'generating';
+  await v.save();
+  queueVideoQuiz(v._id);
+  res.json({ video: safeVideo(v) });
+}));
+
+trainerVideos.post('/:id/move', validate(z.object({ direction: z.enum(['up', 'down']) })), asyncHandler(async (req, res) => {
+  const v = await ownVideo(req);
+  const neighbour = await Video.findOne({ course: v.course, sequence: req.body.direction === 'up' ? { $lt: v.sequence } : { $gt: v.sequence } }).sort({ sequence: req.body.direction === 'up' ? -1 : 1 });
+  if (!neighbour) return res.json({ ok: true });
+  const a = v.sequence; v.sequence = neighbour.sequence; neighbour.sequence = a;
+  await Promise.all([v.save(), neighbour.save()]);
+  res.json({ ok: true });
+}));
+
+/* ---------------------------------------------------------------- admin monitoring */
+adminVideos.use(authenticate, requireRole('admin'));
+
+adminVideos.get('/', asyncHandler(async (req, res) => {
+  const filter = {};
+  if (req.query.course) filter.course = mustId(req.query.course);
+  if (req.query.trainer) filter.trainer = mustId(req.query.trainer);
+  if (req.query.status && ['draft', 'published'].includes(String(req.query.status))) filter.status = String(req.query.status);
+  if (req.query.q) filter.title = new RegExp(escapeRegex(req.query.q), 'i');
+  const videos = await Video.find(filter).populate('course', 'title').populate('trainer', 'name').sort({ createdAt: -1 }).limit(500).lean();
+  const prog = await VideoProgress.aggregate([{ $match: { video: { $in: videos.map((v) => v._id) } } }, { $group: { _id: '$video', completed: { $sum: { $cond: ['$passed', 1, 0] } }, watched: { $sum: { $cond: ['$watchCompleted', 1, 0] } } } }]);
+  const assigned = new Map();
+  for (const cid of [...new Set(videos.map((v) => v.course?._id && String(v.course._id)).filter(Boolean))]) assigned.set(cid, (await studentIdsOfCourse(cid)).length);
+  res.json({ items: videos.map((v) => {
+    const p = prog.find((x) => String(x._id) === String(v._id));
+    return {
+      _id: v._id,
+      title: v.title,
+      chapterTitle: v.chapterTitle,
+      course: v.course,
+      trainer: v.trainer,
+      durationSec: v.durationSec,
+      status: v.status,
+      quizStatus: v.quizStatus,
+      createdAt: v.createdAt,
+      publishedAt: v.publishedAt,
+      file: { originalName: v.file?.originalName, size: v.file?.size, mime: v.file?.mime },
+      assignedStudents: assigned.get(String(v.course?._id)) || 0,
+      completedStudents: p?.completed || 0,
+      watchedStudents: p?.watched || 0,
+    };
+  }) });
+}));
+
+adminVideos.delete('/:id', asyncHandler(async (req, res) => {
+  const v = await Video.findById(mustId(req.params.id));
+  if (!v) throw new ApiError(404, 'Video not found');
+  const quiz = await Quiz.findOne({ video: v._id });
+  if (quiz) await Promise.all([QuizAttempt.deleteMany({ quiz: quiz._id }), quiz.deleteOne()]);
+  await Promise.all([VideoProgress.deleteMany({ video: v._id }), StudyMaterial.updateMany({ video: v._id }, { $set: { video: null } })]);
+  await deleteStored(v.file);
+  await v.deleteOne();
+  emitToUser(String(v.trainer), 'video:deleted', { videoId: String(v._id), courseId: String(v.course) });
+  emitToAdmins('video:deleted', { videoId: String(v._id), courseId: String(v.course) });
+  emitToUsers(await studentIdsOfCourse(v.course), 'assignment:changed', { type: 'video_deleted', courseId: String(v.course), videoId: String(v._id) });
+  await logActivity(req.user, 'video_delete', { entity: 'video', entityId: v._id, detail: v.title });
+  res.json({ ok: true });
+}));
+
+adminVideos.get('/:id/progress', asyncHandler(async (req, res) => {
+  const v = await Video.findById(mustId(req.params.id)).populate('course', 'title').populate('trainer', 'name');
+  if (!v) throw new ApiError(404, 'Video not found');
+  const ids = await studentIdsOfCourse(v.course._id);
+  const [students, prog, attempts] = await Promise.all([User.find({ _id: { $in: ids } }).select('name email avatar'), VideoProgress.find({ video: v._id }).lean(), QuizAttempt.find({ video: v._id, status: 'submitted' }).lean()]);
+  res.json({ video: safeVideo(v), students: students.map((s) => {
+    const p = prog.find((x) => String(x.student) === String(s._id));
+    const a = attempts.filter((x) => String(x.student) === String(s._id));
+    return { student: s, watchedPct: p ? pct(Math.min(p.maxPosition, v.durationSec), v.durationSec) : 0, watchCompleted: Boolean(p?.watchCompleted), passed: Boolean(p?.passed), attempts: a.length, bestScore: a.length ? Math.max(...a.map((x) => x.marks)) : null, lastActivity: p?.updatedAt || null };
+  }) });
+}));
+
+/* ---------------------------------------------------------------- protected streaming (all roles) */
+streamRouter.get('/:id/stream', authenticate, asyncHandler(async (req, res) => {
+  const v = await Video.findById(mustId(req.params.id));
+  if (!v) throw new ApiError(404, 'Video not found');
+  if (req.user.role === 'trainer' && String(v.trainer) !== String(req.user._id)) throw new ApiError(403, 'Forbidden');
+  if (req.user.role === 'student') await assertStudentCanUseVideo(req.user._id, v._id); // enforced on the server, not just the UI
+  await sendStored(req, res, v.file);
+}));

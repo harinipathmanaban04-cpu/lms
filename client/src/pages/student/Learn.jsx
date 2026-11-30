@@ -103,7 +103,7 @@ function LessonPlayer({ video, progress, onWatched, onProgress }) {
 }
 
 /* ------------------------------------------------------------------ quiz runner */
-function QuizRunner({ quizId, onClose, onPassed, nextVideo, onNext }) {
+function QuizRunner({ quizId, courseName, chapterName, videoTitle, onClose, onPassed, nextVideo, onNext }) {
   const toast = useToast();
   const [attempt, setAttempt] = useState(null);
   const [answers, setAnswers] = useState({});
@@ -127,9 +127,9 @@ function QuizRunner({ quizId, onClose, onPassed, nextVideo, onNext }) {
   };
   const q = attempt?.questions[idx];
   return (
-    <Modal open onClose={onClose} size="lg" dismissable={!busy} title={result ? 'Quiz result' : attempt?.title || 'Video quiz'} subtitle={result ? '' : attempt ? `Attempt ${attempt.attemptNo} · pass mark ${attempt.passRule} correct` : ''}
-      footer={result ? <>{!result.passed && <button className="btn-primary" onClick={start}><RotateCcw className="h-4 w-4" />Try again</button>}{result.passed && nextVideo && <button className="btn-primary" onClick={onNext}>Continue to next video<ArrowRight className="h-4 w-4" /></button>}<button className="btn-ghost" onClick={onClose}>{result.passed && !nextVideo ? 'Finish' : 'Close'}</button></>
-        : attempt && <><button className="btn-ghost" disabled={idx === 0} onClick={() => setIdx((i) => i - 1)}>Previous</button>{idx < attempt.questions.length - 1 ? <button className="btn-primary" onClick={() => setIdx((i) => i + 1)}>Next</button> : <button className="btn-accent" disabled={busy || answered < attempt.questions.length} onClick={submit}>{busy && <Spinner className="h-4 w-4 !text-white" />}Submit answers ({answered}/{attempt.questions.length})</button>}</>}>
+    <Modal open onClose={onClose} size="lg" dismissable={!busy} title={result ? 'Quiz result' : attempt?.title || 'Video quiz'} subtitle={result ? `${courseName || ''}${chapterName ? ` · ${chapterName}` : ''}${videoTitle ? ` · ${videoTitle}` : ''}` : attempt ? `${courseName ? `${courseName} · ` : ''}${chapterName ? `${chapterName} · ` : ''}${videoTitle ? `${videoTitle} · ` : ''}Attempt ${attempt.attemptNo} · Pass mark ${attempt.passRule} correct` : ''}
+      footer={result ? <>{!result.passed && <button className="btn-primary" onClick={start}><RotateCcw className="h-4 w-4" />Retake Quiz</button>}{result.passed && nextVideo && <button className="btn-primary" onClick={onNext}>Continue to next video<ArrowRight className="h-4 w-4" /></button>}<button className="btn-ghost" onClick={onClose}>{result.passed && !nextVideo ? 'Finish' : 'Close'}</button></>
+        : attempt && <><button className="btn-ghost" disabled={idx === 0} onClick={() => setIdx((i) => i - 1)}>Previous</button>{idx < attempt.questions.length - 1 ? <button className="btn-primary" onClick={() => setIdx((i) => i + 1)}>Next</button> : <button className="btn-accent" disabled={busy || answered < attempt.questions.length} onClick={submit}>{busy && <Spinner className="h-4 w-4 !text-white" />}Submit Quiz ({answered}/{attempt.questions.length})</button>}</>}>
       {err && <p className="text-coral-600 text-sm py-6 text-center">{err}</p>}
       {!attempt && !err && <PageLoader label="Preparing your quiz…" />}
       {attempt && !result && q && (
@@ -256,7 +256,7 @@ export default function Learn() {
                     ) : done ? (
                       d.quiz
                         ? <Badge tone="amber"><Clock className="h-3 w-3" />Watched – pass the quiz (4/5) to unlock the next video</Badge>
-                        : <StatusBadge status="completed" label="Watched" />
+                        : <Badge tone="amber"><Clock className="h-3 w-3" />Assessment Pending – Your trainer has not published the quiz for this lesson yet. Please wait until the assessment becomes available.</Badge>
                     ) : (
                       <Badge tone="brand">Watch the full video to unlock the quiz</Badge>
                     )}
@@ -336,7 +336,7 @@ export default function Learn() {
           )}
         </main>
       </div>
-      {quiz && d?.quiz && <QuizRunner quizId={d.quiz._id} nextVideo={next && !next.locked ? next : state.videos[idx + 1]} onClose={() => { setQuiz(false); info.refresh(); course.refresh(); }} onPassed={() => { info.refresh(); course.refresh(); }} onNext={() => { setQuiz(false); const n = state.videos[idx + 1]; if (n) nav(`/student/learn/${courseId}/${n._id}`); }} />}
+      {quiz && d?.quiz && <QuizRunner quizId={d.quiz._id} courseName={course.data?.course?.title} chapterName={d.video.chapterTitle} videoTitle={d.video.title} nextVideo={next && !next.locked ? next : state.videos[idx + 1]} onClose={() => { setQuiz(false); info.refresh(); course.refresh(); }} onPassed={() => { info.refresh(); course.refresh(); }} onNext={() => { setQuiz(false); const n = state.videos[idx + 1]; if (n) nav(`/student/learn/${courseId}/${n._id}`); }} />}
     </div>
   );
 }

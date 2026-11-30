@@ -66,6 +66,7 @@ const quizSchema = new Schema(
     questions: [questionSchema],
     status: { type: String, enum: ['draft', 'published'], default: 'draft', index: true },
     publishedAt: Date,
+    version: { type: Number, default: 1 },
     source: { type: String, enum: ['video', 'transcript', 'gemini-text', 'manual', ''], default: 'manual' },
     durationMin: { type: Number, default: 0 }, // 0 = untimed (video quizzes)
     maxMarks: { type: Number, default: 0 },
@@ -91,6 +92,7 @@ const attemptSchema = new Schema(
     course: ref('Course', { required: true, index: true }),
     video: ref('Video', { default: null }),
     attemptNo: { type: Number, required: true },
+    quizVersion: { type: Number, default: 1 },
     // Per-attempt shuffle: for each question, the order in which original option indexes are shown.
     layout: [{ question: Schema.Types.ObjectId, optionOrder: [Number], _id: false }],
     status: { type: String, enum: ['in_progress', 'submitted'], default: 'in_progress' },
@@ -122,6 +124,7 @@ const progressSchema = new Schema(
     completedAt: Date,
     passed: { type: Boolean, default: false },
     passedAt: Date,
+    passedQuizVersion: { type: Number, default: null },
     bestScore: { type: Number, default: 0 },
     lastHeartbeatAt: Date,
   },

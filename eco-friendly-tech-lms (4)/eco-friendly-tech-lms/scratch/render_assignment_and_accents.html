@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Assignment Management & Card Accents Verification</title>
+  <link rel="stylesheet" href="../../client/dist/assets/index-Bc42GVPX.css">
+  <style>
+    body {
+      background-color: #F5F2EA;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      margin: 0;
+      padding: 32px;
+      color: #151923;
+    }
+  </style>
+</head>
+<body>
+  <div style="max-width: 1340px; margin: 0 auto; display: flex; flex-direction: column; gap: 24px;">
+
+    <!-- SECTION 1: QUIZ & ASSIGNMENT MANAGEMENT TOP TABS & FILTERS (Reference Image 1 Alignment Fix) -->
+    <div>
+      <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px;">
+        <div>
+          <h1 style="font-size: 24px; font-weight: 800; color: #151923; margin: 0;">Quizzes &amp; Assignments</h1>
+          <p style="font-size: 13px; color: #747681; margin: 4px 0 0 0;">Manage weekly quizzes, lesson video quizzes, coursework assignments, and evaluate student submissions.</p>
+        </div>
+        <button class="btn-primary" style="display: inline-flex; align-items: center; gap: 8px;">
+          <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+          New Assignment
+        </button>
+      </div>
+
+      <!-- Top Navigation Tabs (Capsule style, inline-flex, no unnecessary full-width stretch) -->
+      <div style="margin-bottom: 20px; display: inline-flex;">
+        <div class="inline-flex items-center gap-1.5 p-1 bg-white border border-[#E9E5DF] rounded-full max-w-full overflow-x-auto whitespace-nowrap min-h-[42px] shadow-xs">
+          <button style="padding: 6px 16px; border-radius: 9999px; font-size: 13px; font-weight: 600; color: #747681; background: transparent; border: none; cursor: pointer;">
+            Quiz Management
+          </button>
+          <button style="padding: 6px 16px; border-radius: 9999px; font-size: 13px; font-weight: 700; color: #702477; background-color: #F0E4F1; border: none; cursor: pointer;">
+            Assignment Management
+          </button>
+        </div>
+      </div>
+
+      <!-- Filter Row: Horizontal status filter capsule + Course Select Dropdown aligned on right in one row -->
+      <div style="display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 24px;">
+        <!-- Left: Status Filter Capsule -->
+        <div class="inline-flex items-center gap-1.5 p-1 bg-white border border-[#E9E5DF] rounded-full max-w-full overflow-x-auto whitespace-nowrap min-h-[42px] shadow-xs">
+          <button style="display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px; border-radius: 9999px; font-size: 12.5px; font-weight: 700; color: #702477; background-color: #F0E4F1; border: none; cursor: pointer;">
+            <span>All</span>
+            <span style="display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9999px; font-size: 10px; font-weight: 700; background-color: #702477; color: white;">4</span>
+          </button>
+          <button style="display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px; border-radius: 9999px; font-size: 12.5px; font-weight: 500; color: #747681; background: transparent; border: none; cursor: pointer;">
+            <span>Published</span>
+            <span style="display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9999px; font-size: 10px; font-weight: 700; background-color: #E9E5DF; color: #747681;">2</span>
+          </button>
+          <button style="display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px; border-radius: 9999px; font-size: 12.5px; font-weight: 500; color: #747681; background: transparent; border: none; cursor: pointer;">
+            <span>Draft</span>
+            <span style="display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9999px; font-size: 10px; font-weight: 700; background-color: #E9E5DF; color: #747681;">1</span>
+          </button>
+          <button style="display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px; border-radius: 9999px; font-size: 12.5px; font-weight: 500; color: #747681; background: transparent; border: none; cursor: pointer;">
+            <span>Pending Submissions</span>
+            <span style="display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9999px; font-size: 10px; font-weight: 700; background-color: #E9E5DF; color: #747681;">1</span>
+          </button>
+          <button style="display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px; border-radius: 9999px; font-size: 12.5px; font-weight: 500; color: #747681; background: transparent; border: none; cursor: pointer;">
+            <span>Submitted</span>
+            <span style="display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9999px; font-size: 10px; font-weight: 700; background-color: #E9E5DF; color: #747681;">1</span>
+          </button>
+          <button style="display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px; border-radius: 9999px; font-size: 12.5px; font-weight: 500; color: #747681; background: transparent; border: none; cursor: pointer;">
+            <span>Evaluated</span>
+            <span style="display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9999px; font-size: 10px; font-weight: 700; background-color: #E9E5DF; color: #747681;">1</span>
+          </button>
+          <button style="display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px; border-radius: 9999px; font-size: 12.5px; font-weight: 500; color: #747681; background: transparent; border: none; cursor: pointer;">
+            <span>Overdue</span>
+            <span style="display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9999px; font-size: 10px; font-weight: 700; background-color: #E9E5DF; color: #747681;">0</span>
+          </button>
+        </div>
+
+        <!-- Right: View Mode Toggle + Course Select Dropdown -->
+        <div style="display: flex; align-items: center; gap: 10px;">
+          <div style="display: inline-flex; padding: 2px; background: white; border: 1px solid #E9E5DF; border-radius: 12px;">
+            <button style="padding: 7px 10px; border-radius: 8px; background-color: #F0E4F1; color: #702477; border: none; cursor: pointer;">
+              <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+            </button>
+            <button style="padding: 7px 10px; border-radius: 8px; background: transparent; color: #747681; border: none; cursor: pointer;">
+              <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+            </button>
+          </div>
+          <select class="input" style="width: 220px; height: 42px; min-height: 42px; border-radius: 12px; font-weight: 600; font-size: 13px;">
+            <option>All courses</option>
+            <option>Full Stack Web Development</option>
+            <option>Advanced Python &amp; AI</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- SECTION 2: ASSIGNMENT CARDS WITH IMAGE 2 LEFT ACCENT BORDER -->
+      <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px;">
+        
+        <!-- Assignment Card 1: Purple Accent (Published) -->
+        <article class="card card-hover card-accent-purple" style="padding: 20px; display: flex; flex-direction: column; justify-content: space-between; min-height: 240px; background: white;">
+          <div>
+            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;">
+              <span style="font-size: 11px; font-weight: 700; color: #702477; text-transform: uppercase; letter-spacing: 0.05em;">FULL STACK DEVELOPMENT</span>
+              <span style="font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 9999px; background-color: #E2F5F1; color: #0E5E64;">Published</span>
+            </div>
+            <h3 style="font-size: 15px; font-weight: 700; color: #151923; margin: 0 0 4px 0;">Build a Full Stack Student Management System</h3>
+            <p style="font-size: 12px; color: #747681; margin: 0 0 10px 0;">Chapter: React Fundamentals &middot; All enrolled students</p>
+            <p style="font-size: 12.5px; color: #747681; margin: 0; line-height: 1.5;">Create a responsive React.js frontend with REST APIs, Express backend and MongoDB database.</p>
+          </div>
+          <div style="margin-top: 16px; pt: 12px; border-top: 1px solid #E9E5DF;">
+            <div style="display: flex; justify-content: space-between; font-size: 11.5px; color: #747681; margin-bottom: 12px; padding-top: 10px;">
+              <span>Deadline: <b style="color: #151923;">28 Nov 2026</b></span>
+              <span>Marks: <b style="color: #151923;">50 max (Pass: 25)</b></span>
+            </div>
+            <div style="display: flex; align-items: center; justify-content: space-between;">
+              <button class="btn-quick btn-sm" style="font-size: 12px;">Submissions (1)</button>
+              <span style="font-size: 11.5px; font-weight: 600; color: #10B981;">1/2 evaluated</span>
+            </div>
+          </div>
+        </article>
+
+        <!-- Assignment Card 2: Orange Accent (Pending Review) -->
+        <article class="card card-hover card-accent-orange" style="padding: 20px; display: flex; flex-direction: column; justify-content: space-between; min-height: 240px; background: white;">
+          <div>
+            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;">
+              <span style="font-size: 11px; font-weight: 700; color: #FF7652; text-transform: uppercase; letter-spacing: 0.05em;">PYTHON &amp; DJANGO</span>
+              <span style="font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 9999px; background-color: #FCE5DC; color: #C54E30;">Pending Review</span>
+            </div>
+            <h3 style="font-size: 15px; font-weight: 700; color: #151923; margin: 0 0 4px 0;">Django REST API with JWT Auth</h3>
+            <p style="font-size: 12px; color: #747681; margin: 0 0 10px 0;">Chapter: Backend Architecture &middot; 8 students assigned</p>
+            <p style="font-size: 12.5px; color: #747681; margin: 0; line-height: 1.5;">Implement JWT-based authentication, user registration, role validation and PostgreSQL integration.</p>
+          </div>
+          <div style="margin-top: 16px; border-top: 1px solid #E9E5DF;">
+            <div style="display: flex; justify-content: space-between; font-size: 11.5px; color: #747681; margin-bottom: 12px; padding-top: 10px;">
+              <span>Deadline: <b style="color: #151923;">30 Nov 2026</b></span>
+              <span>Marks: <b style="color: #151923;">100 max (Pass: 50)</b></span>
+            </div>
+            <div style="display: flex; align-items: center; justify-content: space-between;">
+              <button class="btn-primary btn-sm" style="font-size: 12px;">Evaluate (3)</button>
+              <span style="font-size: 11.5px; font-weight: 600; color: #FF7652;">3 pending review</span>
+            </div>
+          </div>
+        </article>
+
+        <!-- Assignment Card 3: Green Accent (Evaluated & Passed) -->
+        <article class="card card-hover card-accent-green" style="padding: 20px; display: flex; flex-direction: column; justify-content: space-between; min-height: 240px; background: white;">
+          <div>
+            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;">
+              <span style="font-size: 11px; font-weight: 700; color: #10B981; text-transform: uppercase; letter-spacing: 0.05em;">DATABASE SYSTEMS</span>
+              <span style="font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 9999px; background-color: #E6F4EA; color: #137333;">All Evaluated</span>
+            </div>
+            <h3 style="font-size: 15px; font-weight: 700; color: #151923; margin: 0 0 4px 0;">SQL Schema Design &amp; Normalization</h3>
+            <p style="font-size: 12px; color: #747681; margin: 0 0 10px 0;">Chapter: Relational Models &middot; All enrolled students</p>
+            <p style="font-size: 12.5px; color: #747681; margin: 0; line-height: 1.5;">Design 3NF relational schemas for e-commerce with indexes, triggers and transaction guarantees.</p>
+          </div>
+          <div style="margin-top: 16px; border-top: 1px solid #E9E5DF;">
+            <div style="display: flex; justify-content: space-between; font-size: 11.5px; color: #747681; margin-bottom: 12px; padding-top: 10px;">
+              <span>Deadline: <b style="color: #151923;">22 Nov 2026</b></span>
+              <span>Marks: <b style="color: #151923;">50 max (Pass: 25)</b></span>
+            </div>
+            <div style="display: flex; align-items: center; justify-content: space-between;">
+              <button class="btn-ghost btn-sm" style="font-size: 12px;">View Results</button>
+              <span style="font-size: 11.5px; font-weight: 600; color: #10B981;">100% evaluated</span>
+            </div>
+          </div>
+        </article>
+
+      </div>
+    </div>
+
+    <!-- SECTION 3: GLOBAL CATEGORY CARDS COMPARISON (Image 2 Pill Verification) -->
+    <div>
+      <h2 style="font-size: 18px; font-weight: 700; color: #151923; margin: 16px 0 12px 0;">Global Category Accent Pill Verification (Image 2 Style)</h2>
+      <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px;">
+        <div class="card card-hover card-accent-teal" style="padding: 16px; background: white;">
+          <span style="font-size: 11px; font-weight: 700; color: #0E5E64; text-transform: uppercase;">Teal (#85C5C5)</span>
+          <p style="font-size: 14px; font-weight: 700; margin: 4px 0 0 0;">General Overview Card</p>
+          <p style="font-size: 12px; color: #747681; margin: 4px 0 0 0;">Used for dashboard overviews and system checks.</p>
+        </div>
+        <div class="card card-hover card-accent-purple" style="padding: 16px; background: white;">
+          <span style="font-size: 11px; font-weight: 700; color: #702477; text-transform: uppercase;">Purple (#702477)</span>
+          <p style="font-size: 14px; font-weight: 700; margin: 4px 0 0 0;">Courses &amp; Learning Card</p>
+          <p style="font-size: 12px; color: #747681; margin: 4px 0 0 0;">Used for courses, study materials and lessons.</p>
+        </div>
+        <div class="card card-hover card-accent-blue" style="padding: 16px; background: white;">
+          <span style="font-size: 11px; font-weight: 700; color: #2563EB; text-transform: uppercase;">Blue (#2563EB)</span>
+          <p style="font-size: 14px; font-weight: 700; margin: 4px 0 0 0;">User &amp; Team Card</p>
+          <p style="font-size: 12px; color: #747681; margin: 4px 0 0 0;">Used for students, trainers, teams and accounts.</p>
+        </div>
+        <div class="card card-hover card-accent-green" style="padding: 16px; background: white;">
+          <span style="font-size: 11px; font-weight: 700; color: #10B981; text-transform: uppercase;">Green (#10B981)</span>
+          <p style="font-size: 14px; font-weight: 700; margin: 4px 0 0 0;">Successful Status Card</p>
+          <p style="font-size: 12px; color: #747681; margin: 4px 0 0 0;">Used for completed lessons and passed marks.</p>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</body>
+</html>

@@ -52,7 +52,6 @@ function UploadVideoModal({ courses, defaultCourse, onClose, onDone }) {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [durationSec, setDurationSec] = useState(60);
-  const [autoQuiz, setAutoQuiz] = useState(true);
   const [file, setFile] = useState(null);
   const [pct, setPct] = useState(0);
   const [running, setRunning] = useState(false);
@@ -89,17 +88,13 @@ function UploadVideoModal({ courses, defaultCourse, onClose, onDone }) {
     fd.append('title', title.trim());
     fd.append('description', description.trim());
     fd.append('durationSec', String(Math.max(1, Number(durationSec) || 60)));
-    fd.append('skipQuiz', autoQuiz ? 'false' : 'true');
+    fd.append('skipQuiz', 'true');
     fd.append('status', publishNow ? 'published' : 'draft');
     fd.append('video', file);
 
     try {
       await upload('/trainer/videos', fd, setPct);
-      toast.success(
-        autoQuiz
-          ? 'Video uploaded! Generating 5 AI quiz questions from the video…'
-          : (publishNow ? 'Video uploaded and published to students' : 'Video saved as draft')
-      );
+      toast.success(publishNow ? 'Video uploaded and published. Click Add Quiz to attach 5 questions.' : 'Video saved as draft. Click Add Quiz to attach 5 questions.');
       onDone?.();
       onClose();
     } catch (e) {
@@ -215,19 +210,6 @@ function UploadVideoModal({ courses, defaultCourse, onClose, onDone }) {
             <p className="text-xs text-[#667984] mt-1">Uploading video…</p>
           </div>
         )}
-        <label className="flex items-start gap-2.5 rounded-xl border border-[#DFECEB] bg-[#F1FAF9] px-3.5 py-2.5 text-xs text-[#142B38] cursor-pointer">
-          <input
-            type="checkbox"
-            className="mt-0.5 accent-[#078F91]"
-            checked={autoQuiz}
-            onChange={(e) => setAutoQuiz(e.target.checked)}
-            disabled={running}
-          />
-          <span>
-            <span className="font-semibold block">Automatically generate 5-question AI quiz from this video</span>
-            <span className="text-[#667984]">Gemini analyses the uploaded video content and creates 5 draft MCQs for your review.</span>
-          </span>
-        </label>
       </div>
     </Modal>
   );
@@ -689,31 +671,44 @@ function UploadQuizModal({ initial, courses, defaultCourse, onClose, onSaved }) 
 /* =========================================================================
    LEGACY VIDEO-QUIZ REVIEW MODAL (FOR EXISTING 5-QUESTION VIDEO QUIZZES)
    ========================================================================= */
-function QuizReview({ videoId, onClose, onChanged }) {
+function QuizReview({ videoId, initialTab = 'edit', onClose, onChanged }) {
   const toast = useToast();
   const [busy, run] = useAction(toast);
   const [qs, setQs] = useState(null);
-  const [tab, setTab] = useState('edit');
-  const [transcript, setTranscript] = useState('');
-  const { data, reload } = useApi(() => api.get(`/trainer/videos/${videoId}`), [videoId], { events: ['quiz:generation'] });
+  const [tab, setTab] = useState(initialTab);
+  const [quizMeta, setQuizMeta] = useState({ title: '', description: '', durationMin: 0 });
+  const { data, reload } = useApi(() => api.get(`/trainer/videos/${videoId}`), [videoId]);
 
   useEffect(() => {
     if (data) {
-      setQs(data.quiz ? data.quiz.questions.map((q) => ({ ...q })) : []);
-      setTranscript(data.video.transcript || '');
+      setQs(
+        data.quiz?.questions?.length
+          ? data.quiz.questions.map((q) => ({ ...q }))
+          : Array.from({ length: 5 }, () => blankQuestion('single'))
+      );
+      setQuizMeta({
+        title: data.quiz?.title || `${data.video.title} – Quiz`,
+        description: data.quiz?.description || '',
+        durationMin: data.quiz?.durationMin || 0,
+      });
     }
-  }, [data?.video?.quizStatus, data?.quiz?._id, data?.quiz?.updatedAt]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [data?.video?._id, data?.quiz?._id, data?.quiz?.updatedAt]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (!data || !qs) return <Modal open onClose={onClose} title="Quiz review"><PageLoader /></Modal>;
+  if (!data || !qs) return <Modal open onClose={onClose} title="Video Quiz"><PageLoader /></Modal>;
   const { video, quiz } = data;
   const videoPublished = video.status === 'published';
   const quizPublished = quiz?.status === 'published';
-  const generating = video.quizStatus === 'generating';
 
   const save = async (silent) => {
+    if (!quizMeta.title.trim()) { toast.error('Enter a quiz title'); return null; }
     const err = validateQuestions(qs, 5);
     if (err) { toast.error(err); return null; }
-    const body = { questions: cleanQuestions(qs) };
+    const body = {
+      title: quizMeta.title.trim(),
+      description: quizMeta.description.trim(),
+      durationMin: Math.max(0, Number(quizMeta.durationMin) || 0),
+      questions: cleanQuestions(qs),
+    };
     const r = await run(
       () => (quiz ? api.put(`/trainer/quizzes/${quiz._id}`, body) : api.post(`/trainer/quizzes/video/${video._id}`, body)),
       silent ? '' : 'Quiz saved as draft'
@@ -725,23 +720,12 @@ function QuizReview({ videoId, onClose, onChanged }) {
     const saved = await save(true);
     if (!saved) return;
     const targetQuizId = saved.quiz?._id || quiz?._id;
-    const r = await run(() => api.post(`/trainer/quizzes/${targetQuizId}/publish`, { independent: true }), 'Quiz published independently');
+    const r = await run(() => api.post(`/trainer/quizzes/${targetQuizId}/publish`, { independent: true }), 'Quiz published');
     if (r) { reload(); onChanged(); }
   };
   const unpublishQuizOnly = async () => {
     if (!quiz?._id) return;
     const r = await run(() => api.post(`/trainer/quizzes/${quiz._id}/unpublish`, { independent: true }), 'Quiz unpublished (now draft)');
-    if (r) { reload(); onChanged(); }
-  };
-  const toggleVideoPublish = async () => {
-    const endpoint = videoPublished ? 'unpublish' : 'publish';
-    const msg = videoPublished ? 'Video unpublished (now draft)' : 'Video published independently';
-    const r = await run(() => api.post(`/trainer/videos/${video._id}/${endpoint}`, { independent: true }), msg);
-    if (r) { reload(); onChanged(); }
-  };
-  const regen = async () => {
-    if (qs.length && !window.confirm('Generate 5 fresh questions from this video? Your current draft will remain until replaced.')) return;
-    const r = await run(() => api.post(`/trainer/videos/${video._id}/regenerate`, { transcript }), 'Regenerating 5 questions with Gemini…');
     if (r) { reload(); onChanged(); }
   };
 
@@ -750,51 +734,78 @@ function QuizReview({ videoId, onClose, onChanged }) {
       open
       onClose={onClose}
       size="xl"
-      title={`Quiz · ${video.title}`}
-      subtitle={`${video.chapterTitle} · Video: ${videoPublished ? 'Published' : 'Draft'} · Quiz: ${generating ? 'Generating' : quizPublished ? 'Published' : video.quizStatus === 'failed' ? 'Failed' : 'Draft'}`}
+      title={quiz ? `Edit Quiz · ${video.title}` : `Add Quiz · ${video.title}`}
+      subtitle={`${video.chapterTitle} · Video: ${videoPublished ? 'Published' : 'Draft'} · Quiz: ${quizPublished ? 'Quiz Published' : quiz ? 'Quiz Draft' : 'Quiz Not Added'}`}
       footer={
         <>
-          <button className="btn-ghost" onClick={onClose}>Close</button>
-          {!quizPublished && (
-            <button className="btn-soft" disabled={busy || generating} onClick={() => save(false)}>Save Changes</button>
+          <button type="button" className="btn-ghost" onClick={onClose}>Cancel</button>
+          {tab === 'edit' && (
+            <button type="button" className="btn-soft" onClick={() => setTab('preview')}>
+              <Eye className="h-4 w-4" />Preview Quiz
+            </button>
           )}
-          <button className="btn-soft" disabled={busy || generating} onClick={toggleVideoPublish}>
-            {videoPublished ? <><EyeOff className="h-4 w-4" />Unpublish Video</> : <><Rocket className="h-4 w-4" />Publish Video</>}
-          </button>
+          {!quizPublished && (
+            <button type="button" className="btn-soft" disabled={busy} onClick={() => save(false)}>Save as Draft</button>
+          )}
           {quizPublished ? (
-            <button className="btn-danger" disabled={busy} onClick={unpublishQuizOnly}><EyeOff className="h-4 w-4" />Unpublish Quiz</button>
+            <button type="button" className="btn-danger" disabled={busy} onClick={unpublishQuizOnly}><EyeOff className="h-4 w-4" />Unpublish Quiz</button>
           ) : (
-            <button className="btn-primary" disabled={busy || generating} onClick={publishQuizOnly}><Rocket className="h-4 w-4" />Publish Quiz</button>
+            <button type="button" className="btn-primary" disabled={busy} onClick={publishQuizOnly}><Rocket className="h-4 w-4" />Publish Quiz</button>
           )}
         </>
       }
     >
-      {generating && (
-        <div className="rounded-xl bg-cyan-500/10 text-cyan-600 border border-cyan-500/20 px-4 py-3 text-sm flex items-center gap-3 mb-4">
-          <Spinner className="h-5 w-5" />Gemini is analysing the video…
-        </div>
-      )}
+      <div className="grid sm:grid-cols-3 gap-3 mb-4">
+        <Field label="Quiz Title" className="sm:col-span-2">
+          <input
+            className="input"
+            value={quizMeta.title}
+            disabled={quizPublished}
+            onChange={(e) => setQuizMeta((s) => ({ ...s, title: e.target.value }))}
+            placeholder="e.g. Introduction – Assessment"
+          />
+        </Field>
+        <Field label="Duration (minutes, optional)">
+          <input
+            type="number"
+            min="0"
+            max="600"
+            className="input"
+            value={quizMeta.durationMin}
+            disabled={quizPublished}
+            onChange={(e) => setQuizMeta((s) => ({ ...s, durationMin: Number(e.target.value) }))}
+          />
+        </Field>
+        <Field label="Quiz Description / Instructions" className="sm:col-span-3">
+          <input
+            className="input"
+            value={quizMeta.description}
+            disabled={quizPublished}
+            onChange={(e) => setQuizMeta((s) => ({ ...s, description: e.target.value }))}
+            placeholder="Instructions shown to students before starting (5 questions · 4/5 required to pass)"
+          />
+        </Field>
+      </div>
+
+      <div className="flex flex-wrap gap-2 mb-4 text-xs">
+        <Badge tone="brand">Total Questions: 5</Badge>
+        <Badge tone="green">Passing Marks: 4 / 5</Badge>
+        <Badge tone="slate">Marks / Question: 1 (Total: 5)</Badge>
+        <Badge tone={quizPublished ? 'green' : quiz ? 'amber' : 'slate'}>
+          {quizPublished ? 'Quiz Published' : quiz ? 'Quiz Draft' : 'Quiz Not Added'}
+        </Badge>
+      </div>
+
       <Tabs
         value={tab}
         onChange={setTab}
         tabs={[
-          { id: 'edit', label: quizPublished ? 'Questions' : 'Review & edit' },
-          { id: 'preview', label: 'Preview quiz' },
-          ...(!quizPublished ? [{ id: 'regen', label: 'Regenerate' }] : []),
+          { id: 'edit', label: quizPublished ? 'Questions' : 'Edit Questions (5)' },
+          { id: 'preview', label: 'Preview Quiz' },
         ]}
       />
-      {tab === 'edit' && <QuestionsEditor questions={qs} onChange={setQs} readOnly={quizPublished || generating} fixedCount />}
-      {tab === 'preview' && (qs.length ? <QuizPreview questions={qs} /> : <EmptyState compact title="Nothing to preview" />)}
-      {tab === 'regen' && (
-        <div className="space-y-4">
-          <Field label="Transcript / subtitles (optional fallback)">
-            <textarea className="input min-h-[140px]" value={transcript} onChange={(e) => setTranscript(e.target.value)} />
-          </Field>
-          <button className="btn-primary" disabled={busy || generating} onClick={regen}>
-            <RefreshCw className="h-4 w-4" />Regenerate questions
-          </button>
-        </div>
-      )}
+      {tab === 'edit' && <QuestionsEditor questions={qs} onChange={setQs} readOnly={quizPublished} fixedCount={5} />}
+      {tab === 'preview' && (qs.length ? <QuizPreview questions={qs} title={quizMeta.title} passingScore={4} /> : <EmptyState compact title="Nothing to preview" />)}
     </Modal>
   );
 }
@@ -939,23 +950,6 @@ export default function Videos() {
   const [chapter, setChapter] = useState('');
   const [status, setStatus] = useState('');
   const [modal, setModal] = useState(null);
-  const [quizStages, setQuizStages] = useState({});
-
-  useEffect(() => {
-    const s = getSocket();
-    if (!s) return undefined;
-    const onGen = (payload) => {
-      if (!payload?.videoId) return;
-      setQuizStages((prev) => ({ ...prev, [payload.videoId]: payload.stageLabel || '' }));
-      if (payload.quizStatus === 'ready') {
-        toast.success('AI Quiz Generated Successfully! 5 questions are ready for review.');
-      } else if (payload.quizStatus === 'failed' && payload.error) {
-        toast.error(payload.error);
-      }
-    };
-    s.on('quiz:generation', onGen);
-    return () => s.off('quiz:generation', onGen);
-  }, [toast]);
 
   const courses = useApi(() => api.get('/trainer/courses'), []);
   const { data, setData, loading, error, reload, refresh } = useApi(
@@ -1144,52 +1138,31 @@ export default function Videos() {
                           </div>
                           <div className="flex items-center gap-2 flex-wrap">
                             <StatusBadge status={v.status} />
-                            {v.quizStatus === 'generating' ? (
-                              <Badge tone="blue"><Spinner className="h-3 w-3" />{quizStages[v._id] || 'Generating Questions'}</Badge>
-                            ) : v.quizStatus === 'failed' ? (
-                              <Badge tone="red" title={v.quizError || 'Quiz generation failed'}>Generation Failed</Badge>
-                            ) : v.quiz ? (
+                            {v.quiz ? (
                               <Badge tone={v.quiz.status === 'published' ? 'green' : 'amber'}>
-                                Quiz: {v.quiz.questionCount}Q · {v.quiz.status === 'published' ? 'Published' : 'Ready for Review'}
+                                {v.quiz.status === 'published' ? 'Quiz Published' : 'Quiz Draft'}
                               </Badge>
                             ) : (
-                              <Badge tone="slate">No Quiz Yet</Badge>
+                              <Badge tone="slate">Quiz Not Added</Badge>
                             )}
                           </div>
                           <div className="flex items-center gap-1.5 ml-auto flex-wrap">
-                            <button type="button" className="btn-ghost btn-sm !px-2" title="View video" onClick={() => setModal({ type: 'previewVideo', video: v })}>
+                            <button type="button" className="btn-ghost btn-sm !px-2" title="Preview video" onClick={() => setModal({ type: 'previewVideo', video: v })}>
                               <Eye className="h-4 w-4" />
                             </button>
-                            {!v.quiz && v.quizStatus !== 'generating' && (
-                              <button
-                                type="button"
-                                className="btn-soft btn-sm"
-                                onClick={() => act(() => api.post(`/trainer/videos/${v._id}/regenerate`, {}), 'AI quiz generation started for this video')}
-                              >
-                                <Sparkles className="h-3.5 w-3.5" />{v.quizStatus === 'failed' ? 'Retry Quiz' : 'Generate Quiz'}
+                            {!v.quiz ? (
+                              <button type="button" className="btn-soft btn-sm" onClick={() => setModal({ type: 'quizReview', video: v, initialTab: 'edit' })}>
+                                <Plus className="h-3.5 w-3.5" />Add Quiz
                               </button>
-                            )}
-                            {v.quiz && (
-                              <button type="button" className="btn-soft btn-sm" onClick={() => setModal({ type: 'quizReview', video: v })}>
-                                <ListChecks className="h-3.5 w-3.5" />View / Edit Quiz
-                              </button>
-                            )}
-                            {v.quiz && v.quiz.status !== 'published' && v.quizStatus !== 'generating' && (
-                              <button
-                                type="button"
-                                className="btn-ghost btn-sm"
-                                onClick={async () => {
-                                  if (await confirm({
-                                    title: `Regenerate quiz for “${v.title}”?`,
-                                    message: 'Generate a fresh set of 5 questions from the same video. The current draft will be preserved until the new questions are saved.',
-                                    confirmLabel: 'Regenerate',
-                                  })) {
-                                    act(() => api.post(`/trainer/videos/${v._id}/regenerate`, {}), 'Regenerating 5 questions from video…');
-                                  }
-                                }}
-                              >
-                                <RefreshCw className="h-3.5 w-3.5" />Regenerate
-                              </button>
+                            ) : (
+                              <>
+                                <button type="button" className="btn-soft btn-sm" onClick={() => setModal({ type: 'quizReview', video: v, initialTab: 'edit' })}>
+                                  <ListChecks className="h-3.5 w-3.5" />Edit Quiz
+                                </button>
+                                <button type="button" className="btn-ghost btn-sm" onClick={() => setModal({ type: 'quizReview', video: v, initialTab: 'preview' })}>
+                                  <Eye className="h-3.5 w-3.5" />Preview Quiz
+                                </button>
+                              </>
                             )}
                             {v.status === 'published' ? (
                               <button type="button" className="btn-ghost btn-sm" onClick={() => act(() => api.post(`/trainer/videos/${v._id}/unpublish`, { independent: true }), 'Video unpublished')}>
@@ -1199,22 +1172,10 @@ export default function Videos() {
                               <button
                                 type="button"
                                 className="btn-primary btn-sm"
-                                disabled={v.quizStatus === 'generating'}
                                 onClick={() => act(() => api.post(`/trainer/videos/${v._id}/publish`, { independent: true }), 'Video published')}
                               >
                                 <Rocket className="h-3.5 w-3.5" />Publish Video
                               </button>
-                            )}
-                            {v.quiz && (
-                              v.quiz.status === 'published' ? (
-                                <button type="button" className="btn-ghost btn-sm" onClick={() => act(() => api.post(`/trainer/quizzes/${v.quiz._id}/unpublish`, { independent: true }), 'Quiz unpublished')}>
-                                  <EyeOff className="h-3.5 w-3.5" />Unpublish Quiz
-                                </button>
-                              ) : (
-                                <button type="button" className="btn-soft btn-sm" onClick={() => act(() => api.post(`/trainer/quizzes/${v.quiz._id}/publish`, { independent: true }), 'Quiz published')}>
-                                  <Rocket className="h-3.5 w-3.5" />Publish Quiz
-                                </button>
-                              )
                             )}
                             <button type="button" className="btn-ghost btn-sm !px-2.5" onClick={() => setModal({ type: 'editVideo', video: v })}>
                               <Pencil className="h-4 w-4" /><span className="hidden sm:inline">Edit</span>
@@ -1247,7 +1208,7 @@ export default function Videos() {
         <UploadQuizModal initial={modal.quiz} courses={cl} defaultCourse={course} onClose={() => setModal(null)} onSaved={reloadAll} />
       )}
       {modal?.type === 'quizReview' && (
-        <QuizReview videoId={modal.video._id} onClose={() => setModal(null)} onChanged={reloadAll} />
+        <QuizReview videoId={modal.video._id} initialTab={modal.initialTab || 'edit'} onClose={() => setModal(null)} onChanged={reloadAll} />
       )}
       {modal?.type === 'editVideo' && (
         <EditVideo video={modal.video} onClose={() => setModal(null)} onSaved={reloadAll} />

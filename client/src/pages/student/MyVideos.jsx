@@ -122,6 +122,14 @@ function CourseSection({ course, statusFilter, onReviewQuiz }) {
                                 <Lock className="h-3 w-3" />
                                 Locked
                               </span>
+                            ) : v.assessmentPending ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-bold bg-amber-50 text-amber-700 border border-amber-200 shadow-xs">
+                                Video Completed – Assessment Pending
+                              </span>
+                            ) : v.watchCompleted && v.hasQuiz ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-bold bg-cyan-50 text-cyan-700 border border-cyan-200 shadow-xs">
+                                Quiz Available
+                              </span>
                             ) : (
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-bold bg-[#E9F7F6] text-[#078F91] border border-[#078F91]/25 shadow-xs">
                                 <PlayCircle className="h-3 w-3" />

@@ -132,41 +132,97 @@ export const geminiMimeFor = (name = '') => VIDEO_MIME[path.extname(name).toLowe
 const headers = (extra = {}) => ({ 'x-goog-api-key': apiKey(), ...extra });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** Structured Gemini diagnostic logger (never logs API keys or student PII). */
+function logGeminiEvent({ operation, model, startedAt, status = null, category = 'info', retryCount = 0, videoProcessing = null, error = null }) {
+  if (process.env.NODE_ENV === 'test') return;
+  console[error ? 'error' : 'log']('[GEMINI]', JSON.stringify({
+    operation,
+    model: model || null,
+    startedAt: new Date(startedAt).toISOString(),
+    durationMs: Date.now() - startedAt,
+    status,
+    category,
+    retryCount,
+    ...(videoProcessing ? { videoProcessing } : {}),
+    ...(error ? { error } : {}),
+  }));
+}
+
 /** Gemini Files API: resumable upload of the real video, then wait until it has been processed. */
 export async function uploadToFilesApi(filePath, mime, displayName) {
+  const startedAt = Date.now();
   const size = (await fs.promises.stat(filePath)).size;
-  const start = await fetchImpl(`${BASE}/upload/v1beta/files`, {
-    method: 'POST',
-    headers: headers({
-      'X-Goog-Upload-Protocol': 'resumable',
-      'X-Goog-Upload-Command': 'start',
-      'X-Goog-Upload-Header-Content-Length': String(size),
-      'X-Goog-Upload-Header-Content-Type': mime,
-      'Content-Type': 'application/json',
-    }),
-    body: JSON.stringify({ file: { display_name: displayName.slice(0, 100) } }),
-  });
-  if (!start.ok) throw new GeminiError(`Gemini Files API rejected the upload (${start.status})`, { retryable: start.status >= 500 || start.status === 429 });
+  const startCtrl = new AbortController();
+  const startTimer = setTimeout(() => startCtrl.abort(new Error('Gemini Files API start timed out')), 20000);
+  let start;
+  try {
+    start = await fetchImpl(`${BASE}/upload/v1beta/files`, {
+      method: 'POST',
+      headers: headers({
+        'X-Goog-Upload-Protocol': 'resumable',
+        'X-Goog-Upload-Command': 'start',
+        'X-Goog-Upload-Header-Content-Length': String(size),
+        'X-Goog-Upload-Header-Content-Type': mime,
+        'Content-Type': 'application/json',
+      }),
+      body: JSON.stringify({ file: { display_name: displayName.slice(0, 100) } }),
+      signal: startCtrl.signal,
+    });
+  } finally {
+    clearTimeout(startTimer);
+  }
+  if (!start.ok) {
+    logGeminiEvent({ operation: 'files_upload_start', startedAt, status: start.status, category: 'upload_error', error: `HTTP ${start.status}` });
+    throw new GeminiError(`Gemini Files API rejected the upload (${start.status})`, { status: start.status === 401 || start.status === 403 ? 401 : 502, retryable: start.status >= 500 || start.status === 429 });
+  }
   const uploadUrl = start.headers.get('x-goog-upload-url');
   if (!uploadUrl) throw new GeminiError('Gemini Files API did not return an upload URL');
 
-  const up = await fetchImpl(uploadUrl, {
-    method: 'POST',
-    headers: { 'Content-Length': String(size), 'X-Goog-Upload-Offset': '0', 'X-Goog-Upload-Command': 'upload, finalize' },
-    body: Readable.toWeb(fs.createReadStream(filePath)),
-    duplex: 'half',
-  });
-  if (!up.ok) throw new GeminiError(`Gemini video upload failed (${up.status})`, { retryable: up.status >= 500 });
+  const upTimeout = Number(process.env.GEMINI_UPLOAD_TIMEOUT_MS) || 120000;
+  const upCtrl = new AbortController();
+  const upTimer = setTimeout(() => upCtrl.abort(new Error(`Gemini video upload timed out after ${Math.round(upTimeout / 1000)}s`)), upTimeout);
+  let up;
+  try {
+    up = await fetchImpl(uploadUrl, {
+      method: 'POST',
+      headers: { 'Content-Length': String(size), 'X-Goog-Upload-Offset': '0', 'X-Goog-Upload-Command': 'upload, finalize' },
+      body: Readable.toWeb(fs.createReadStream(filePath)),
+      duplex: 'half',
+      signal: upCtrl.signal,
+    });
+  } finally {
+    clearTimeout(upTimer);
+  }
+  if (!up.ok) {
+    logGeminiEvent({ operation: 'files_upload_finalize', startedAt, status: up.status, category: 'upload_error', error: `HTTP ${up.status}` });
+    throw new GeminiError(`Gemini video upload failed (${up.status})`, { retryable: up.status >= 500 });
+  }
   let file = (await up.json()).file;
 
   for (let i = 0; i < 180 && file?.state === 'PROCESSING'; i++) {
     await sleep(process.env.NODE_ENV === 'test' ? 5 : 1000);
-    const r = await fetchImpl(`${BASE}/v1beta/${file.name}`, { headers: headers() });
-    if (!r.ok) throw new GeminiError(`Could not poll Gemini file state (${r.status})`);
+    const pollCtrl = new AbortController();
+    const pollTimer = setTimeout(() => pollCtrl.abort(new Error('Gemini file state poll timed out')), 15000);
+    let r;
+    try {
+      r = await fetchImpl(`${BASE}/v1beta/${file.name}`, { headers: headers(), signal: pollCtrl.signal });
+    } finally {
+      clearTimeout(pollTimer);
+    }
+    if (!r.ok) {
+      logGeminiEvent({ operation: 'files_poll', startedAt, status: r.status, category: 'poll_error', videoProcessing: 'pending', error: `HTTP ${r.status}` });
+      throw new GeminiError(`Could not poll Gemini file state (${r.status})`);
+    }
     file = await r.json();
   }
-  if (!file || file.state === 'FAILED') throw new GeminiError('Gemini could not process this video file');
-  if (file.state === 'PROCESSING') throw new GeminiError('Gemini is still processing the video; try regenerating shortly', { retryable: true });
+  if (!file || file.state === 'FAILED') {
+    logGeminiEvent({ operation: 'files_poll', startedAt, status: 422, category: 'video_processing_failed', videoProcessing: 'failed', error: 'Gemini video processing failed' });
+    throw new GeminiError('Gemini could not process this video file');
+  }
+  if (file.state === 'PROCESSING') {
+    logGeminiEvent({ operation: 'files_poll', startedAt, status: 504, category: 'video_processing_pending', videoProcessing: 'pending', error: 'Still processing' });
+    throw new GeminiError('Video processing is still in progress on Gemini; please retry shortly', { status: 504, retryable: true });
+  }
   return file; // { name, uri, mimeType, state }
 }
 
@@ -431,20 +487,25 @@ async function requestGeminiJson({ systemInstruction, parts, responseSchema, tim
           const errBody = await res.json().catch(() => ({}));
           const msg = errBody?.error?.message || `HTTP ${res.status}`;
           if (res.status === 401 || res.status === 403) {
-            throw new GeminiError(`Gemini authentication failed (${res.status}): ${msg}. Verify GEMINI_API_KEY in server/.env`, { status: 401 });
+            logGeminiEvent({ operation: 'generateContent', model: cleanModel, startedAt: apiStart, status: res.status, category: 'auth_error', retryCount: geminiRequests - 1, error: msg });
+            throw new GeminiError(`Invalid Gemini API key or unauthorized access (${res.status}): ${msg}. Verify GEMINI_API_KEY in backend environment variables.`, { status: 401 });
           }
           if (res.status === 400 && !/model|not found|supported/i.test(msg)) {
+            logGeminiEvent({ operation: 'generateContent', model: cleanModel, startedAt: apiStart, status: 400, category: 'bad_request', retryCount: geminiRequests - 1, error: msg });
             throw new GeminiError(`Gemini rejected the request (400): ${msg}`, { status: 400, retryable: false });
           }
           if (res.status === 400 || res.status === 404) {
-            lastError = new GeminiError(`Gemini model ${cleanModel}: ${msg}`, { status: res.status, modelProblem: true });
+            logGeminiEvent({ operation: 'generateContent', model: cleanModel, startedAt: apiStart, status: res.status, category: 'unsupported_model', retryCount: geminiRequests - 1, error: msg });
+            lastError = new GeminiError(`Unsupported or unavailable Gemini model (${cleanModel}): ${msg}`, { status: res.status, modelProblem: true });
             break;
           }
           if (res.status === 429) {
-            throw new GeminiError(`Gemini rate limit or quota exceeded (429): ${msg}. Please wait a moment and try again.`, { status: 429, retryable: true });
+            logGeminiEvent({ operation: 'generateContent', model: cleanModel, startedAt: apiStart, status: 429, category: 'rate_limit_or_quota', retryCount: geminiRequests - 1, error: msg });
+            throw new GeminiError(`Gemini API rate limit or quota exceeded (429): ${msg}. Please wait a moment and try again.`, { status: 429, retryable: true });
           }
           const isRetryable = [500, 503].includes(res.status);
-          throw new GeminiError(`Gemini (${cleanModel}): ${msg}`, { status: 502, retryable: isRetryable });
+          logGeminiEvent({ operation: 'generateContent', model: cleanModel, startedAt: apiStart, status: res.status, category: 'service_unavailable', retryCount: geminiRequests - 1, error: msg });
+          throw new GeminiError(`Gemini service temporarily unavailable (${cleanModel}, HTTP ${res.status}): ${msg}`, { status: 503, retryable: isRetryable });
         }
 
         const data = await res.json();
@@ -466,8 +527,27 @@ async function requestGeminiJson({ systemInstruction, parts, responseSchema, tim
       } catch (e) {
         clearTimeout(timeoutId);
         const isAbort = e?.name === 'AbortError' || controller.signal.aborted;
-        const msg = isAbort ? (controller.signal.reason?.message || `Gemini API request timed out after ${Math.round(requestTimeout / 1000)}s`) : e.message;
-        lastError = e instanceof GeminiError ? e : new GeminiError(`Gemini response could not be used: ${msg}`, { retryable: isAbort });
+        const causeDetail = e?.cause?.code || e?.cause?.message || '';
+        const rawMsg = isAbort
+          ? (controller.signal.reason?.message || `Gemini API request timed out after ${Math.round(requestTimeout / 1000)}s`)
+          : `${e.message}${causeDetail ? ` (${causeDetail})` : ''}`;
+        if (!(e instanceof GeminiError)) {
+          logGeminiEvent({
+            operation: 'generateContent',
+            model: cleanModel,
+            startedAt: apiStart,
+            status: isAbort ? 504 : 502,
+            category: isAbort ? 'timeout' : 'network_error',
+            retryCount: geminiRequests - 1,
+            error: rawMsg,
+          });
+        }
+        lastError = e instanceof GeminiError
+          ? e
+          : new GeminiError(
+              isAbort ? rawMsg : `Network error communicating with Gemini API: ${rawMsg}`,
+              { status: isAbort ? 504 : 502, retryable: isAbort || /fetch failed|ECONNRESET|ETIMEDOUT|UND_ERR/i.test(rawMsg) }
+            );
         if (lastError.status === 400 || lastError.status === 401 || lastError.status === 403 || lastError.status === 422) throw lastError;
         if (lastError.modelProblem) break;
         // If another fallback model is available, switch immediately instead of sleeping on an overloaded model

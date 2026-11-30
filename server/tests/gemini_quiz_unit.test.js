@@ -211,4 +211,48 @@ describe('Gemini AI Quiz Generation (Unit)', () => {
     expect(calledModels.length).toBe(2);
     expect(calledModels[0]).not.toBe(calledModels[1]);
   });
+
+  test('fails immediately without retrying on invalid API key (401)', async () => {
+    let calls = 0;
+    __setFetch(async () => {
+      calls += 1;
+      return { ok: false, status: 401, json: async () => ({ error: { message: 'API key not valid' } }) };
+    });
+    await expect(
+      generateQuizFromMaterial({ material: 'React components manage UI state with hooks like useState and useEffect.', count: 1 })
+    ).rejects.toMatchObject({ status: 401 });
+    expect(calls).toBe(1);
+  });
+
+  test('surfaces clear 429 rate-limit/quota error when all models return 429', async () => {
+    __setFetch(async () => ({
+      ok: false,
+      status: 429,
+      json: async () => ({ error: { message: 'Quota exceeded for quota metric' } }),
+    }));
+    await expect(
+      generateQuizFromMaterial({ material: 'Node.js uses an event-driven non-blocking I/O model for scalable servers.', count: 1 })
+    ).rejects.toMatchObject({ status: 429 });
+  });
+
+  test('rejects malformed Gemini JSON response safely without returning fake questions', async () => {
+    __setFetch(async () => ({
+      ok: true,
+      json: async () => ({ candidates: [{ content: { parts: [{ text: 'not valid json {' }] } }] }),
+    }));
+    await expect(
+      generateQuizFromMaterial({ material: 'Express middleware functions have access to req, res, and next.', count: 1 })
+    ).rejects.toThrow();
+  });
+
+  test('maps AbortError timeout to status 504 with clear timeout message', async () => {
+    __setFetch(async () => {
+      const err = new Error('The operation was aborted');
+      err.name = 'AbortError';
+      throw err;
+    });
+    await expect(
+      generateQuizFromMaterial({ material: 'MongoDB stores documents in BSON collections with flexible schemas.', count: 1, timeoutMs: 1000 })
+    ).rejects.toMatchObject({ status: 504 });
+  });
 });

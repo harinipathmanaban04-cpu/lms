@@ -22,11 +22,26 @@ export const streamRouter = Router();
 
 /* ---------------------------------------------------------------- shared publish logic */
 export const questionSchema = z.object({
+  type: z.enum(['single', 'boolean']).optional().default('single'),
   text: z.string().trim().min(5, 'Question text is too short').max(1000),
-  options: z.array(z.string().trim().min(1, 'Options cannot be empty').max(500)).length(4, 'Each question needs exactly 4 options'),
+  options: z.array(z.string().trim().min(1, 'Options cannot be empty').max(500)).min(2).max(4),
   correctIndex: z.number().int().min(0).max(3),
   explanation: z.string().trim().max(1500).optional().default(''),
-}).refine((q) => new Set(q.options.map((o) => o.toLowerCase())).size === 4, { message: 'Answer options must be different from each other' });
+}).superRefine((q, ctx) => {
+  const isBool = q.type === 'boolean';
+  if (isBool && q.options.length !== 2) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'True/False questions must have 2 options' });
+  }
+  if (!isBool && q.options.length !== 4) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Each MCQ question needs exactly 4 options' });
+  }
+  if (new Set(q.options.map((o) => o.toLowerCase())).size !== q.options.length) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Answer options must be different from each other' });
+  }
+  if (q.correctIndex < 0 || q.correctIndex >= q.options.length) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Select a valid correct answer' });
+  }
+});
 
 export async function publishVideoOnly(trainer, video) {
   const first = video.status !== 'published';
@@ -52,7 +67,10 @@ export async function publishVideoQuiz(trainer, video) {
     return null;
   }
   if (quiz.questions.length !== config.videoQuizSize) throw new ApiError(409, `A video needs a quiz with exactly ${config.videoQuizSize} questions before it can be published`);
-  const bad = quiz.questions.find((q) => q.options.length !== 4 || q.correctIndex == null);
+  const bad = quiz.questions.find((q) => {
+    const expectedLen = q.type === 'boolean' ? 2 : 4;
+    return q.options.length !== expectedLen || q.correctIndex == null || q.correctIndex < 0 || q.correctIndex >= q.options.length;
+  });
   if (bad) throw new ApiError(409, 'Fix the incomplete quiz questions first');
   const first = video.status !== 'published';
   video.status = 'published';
@@ -160,9 +178,7 @@ trainerVideos.post('/', (req, res, next) => uploadVideo(req, res, next), asyncHa
     const meta = videoMeta.parse(req.body);
     await assertTrainerCanUploadToCourse(req.user, mustId(meta.courseId, 'course ID'));
     const last = await Video.findOne({ course: meta.courseId }).sort({ sequence: -1 }).select('sequence');
-    const hasInitialTranscript = Boolean(meta.transcript && meta.transcript.trim().length >= 40);
-    const shouldAutoTranscribe = meta.skipQuiz && !hasInitialTranscript && geminiConfigured() && Boolean(geminiMimeFor(file.originalname));
-    const stored = await persistFile(file, { kind: 'video', keepTemp: !meta.skipQuiz || shouldAutoTranscribe, courseId: meta.courseId });
+    const stored = await persistFile(file, { kind: 'video', keepTemp: false, courseId: meta.courseId });
     const video = await Video.create({
       course: meta.courseId,
       trainer: req.user._id,
@@ -173,21 +189,12 @@ trainerVideos.post('/', (req, res, next) => uploadVideo(req, res, next), asyncHa
       description: meta.description,
       durationSec: Math.round(meta.durationSec || 60),
       transcript: meta.transcript,
-      transcriptStatus: hasInitialTranscript ? 'completed' : (shouldAutoTranscribe ? 'pending' : 'none'),
-      transcribedAt: hasInitialTranscript ? new Date() : null,
       sequence: (last?.sequence || 0) + 1,
       file: stored,
-      quizStatus: meta.skipQuiz ? 'none' : 'generating',
+      quizStatus: 'none',
     });
-    if (!meta.skipQuiz) {
-      queueVideoQuiz(video._id, { tempPath: file.path });
-    } else {
-      if (shouldAutoTranscribe) {
-        queueVideoTranscript(video._id, { tempPath: file.path });
-      }
-      if (meta.status === 'published') {
-        await publishVideoOnly(req.user, video);
-      }
+    if (meta.status === 'published') {
+      await publishVideoOnly(req.user, video);
     }
     const payload = safeVideo(video);
     emitToUser(String(req.user._id), 'video:new', payload);

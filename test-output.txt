@@ -1,0 +1,633 @@
+
+> lms-server@1.0.0 test
+> node --experimental-vm-modules node_modules/jest/bin/jest.js --runInBand --forceExit
+
+(node:19072) ExperimentalWarning: VM Modules is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:19072) PromiseRejectionHandledWarning: Promise rejection was handled asynchronously (rejection id: 4)
+FAIL tests/engagement.test.js (40.322 s)
+  ● Console
+
+    console.log
+      MongoDB connected successfully
+
+      at NativeConnection.log (config/db.js:8:11)
+
+    console.error
+      [Socket Chat Error] You can only chat with your assigned trainer
+
+    [0m [90m 22 |[39m       reply({ ok[33m:[39m [36mtrue[39m[33m,[39m [33m...[39m(result [33m||[39m {}) })[33m;[39m
+     [90m 23 |[39m     } [36mcatch[39m (e) {
+    [31m[1m>[22m[39m[90m 24 |[39m       console[33m.[39merror([32m'[Socket Chat Error]'[39m[33m,[39m e[33m.[39mmessage [33m||[39m e)[33m;[39m
+     [90m    |[39m               [31m[1m^[22m[39m
+     [90m 25 |[39m       [36mif[39m (e[33m.[39mstack [33m&&[39m ([33m![39me[33m.[39mstatus [33m||[39m e[33m.[39mstatus [33m>=[39m [35m500[39m)) {
+     [90m 26 |[39m         console[33m.[39merror(e[33m.[39mstack)[33m;[39m
+     [90m 27 |[39m       }[0m
+
+      at Socket.error (sockets/chat.js:24:15)
+
+    console.warn
+      MongoDB disconnected
+
+    [0m [90m 14 |[39m
+     [90m 15 |[39m mongoose[33m.[39mconnection[33m.[39mon([32m'disconnected'[39m[33m,[39m () [33m=>[39m {
+    [31m[1m>[22m[39m[90m 16 |[39m   console[33m.[39mwarn([32m'MongoDB disconnected'[39m)[33m;[39m
+     [90m    |[39m           [31m[1m^[22m[39m
+     [90m 17 |[39m })[33m;[39m
+     [90m 18 |[39m
+     [90m 19 |[39m [36mexport[39m [36mconst[39m isDbReady [33m=[39m () [33m=>[39m mongoose[33m.[39mconnection[33m.[39mreadyState [33m===[39m [35m1[39m[33m;[39m[0m
+
+      at NativeConnection.warn (config/db.js:16:11)
+      at NativeConnection.set (node_modules/mongoose/lib/connection.js:149:12)
+      at NativeConnection.onClose (node_modules/mongoose/lib/connection.js:1319:19)
+      at NativeConnection._close (node_modules/mongoose/lib/connection.js:1268:12)
+          at async Promise.all (index 0)
+      at Mongoose.disconnect (node_modules/mongoose/lib/mongoose.js:471:3)
+      at Object.ctx.close (tests/helpers.js:40:5)
+      at Object.<anonymous> (tests/engagement.test.js:22:24)
+
+  ● chat (real-time, persisted, private) › image attachment works; only participants/admin can open it
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: 200
+    Received: 302
+
+    [0m [90m 70 |[39m     expect(r[33m.[39mbody[33m.[39mmessage[33m.[39mattachment[33m.[39murl)[33m.[39mtoMatch([35m/\/api\/chat\/messages\/.+\/file$/[39m)[33m;[39m
+     [90m 71 |[39m     [36mconst[39m url [33m=[39m r[33m.[39mbody[33m.[39mmessage[33m.[39mattachment[33m.[39murl[33m;[39m
+    [31m[1m>[22m[39m[90m 72 |[39m     expect(([36mawait[39m ctx[33m.[39mapi[33m.[39m[36mget[39m(url)[33m.[39m[36mset[39m([33mT[39m[33m.[39mh))[33m.[39mstatus)[33m.[39mtoBe([35m200[39m)[33m;[39m
+     [90m    |[39m                                                      [31m[1m^[22m[39m
+     [90m 73 |[39m     expect(([36mawait[39m ctx[33m.[39mapi[33m.[39m[36mget[39m(url)[33m.[39m[36mset[39m(ctx[33m.[39madminAuth[33m.[39mh))[33m.[39mstatus)[33m.[39mtoBe([35m200[39m)[33m;[39m
+     [90m 74 |[39m     expect(([36mawait[39m ctx[33m.[39mapi[33m.[39m[36mget[39m(url)[33m.[39m[36mset[39m([33mS2[39m[33m.[39mh))[33m.[39mstatus)[33m.[39mtoBe([35m403[39m)[33m;[39m
+     [90m 75 |[39m     expect(([36mawait[39m ctx[33m.[39mapi[33m.[39m[36mget[39m(url)[33m.[39m[36mset[39m([33mT2[39m[33m.[39mh))[33m.[39mstatus)[33m.[39mtoBe([35m403[39m)[33m;[39m[0m
+
+      at Object.toBe (tests/engagement.test.js:72:54)
+
+  ● study materials › trainer uploads; assigned students see/download; others blocked
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: 200
+    Received: 302
+
+    [0m [90m 214 |[39m     expect(mat[33m.[39mtype)[33m.[39mtoBe([32m'pdf'[39m)[33m;[39m expect(mat[33m.[39mchapterTitle)[33m.[39mtoBe([32m'Ch1'[39m)[33m;[39m
+     [90m 215 |[39m     [36mconst[39m dl [33m=[39m [36mawait[39m ctx[33m.[39mapi[33m.[39m[36mget[39m([32m`/api/materials/${mat._id}/file?t=${S.mediaToken}`[39m)[33m.[39mbuffer([36mtrue[39m)[33m.[39mparse(bin)[33m;[39m
+    [31m[1m>[22m[39m[90m 216 |[39m     expect(dl[33m.[39mstatus)[33m.[39mtoBe([35m200[39m)[33m;[39m expect(dl[33m.[39mbody[33m.[39mslice([35m0[39m[33m,[39m [35m4[39m)[33m.[39mtoString())[33m.[39mtoBe([32m'%PDF'[39m)[33m;[39m
+     [90m     |[39m                       [31m[1m^[22m[39m
+     [90m 217 |[39m     expect(([36mawait[39m ctx[33m.[39mapi[33m.[39m[36mget[39m([32m'/api/materials'[39m)[33m.[39m[36mset[39m([33mS[39m[33m.[39mh))[33m.[39mbody[33m.[39mitems)[33m.[39mtoHaveLength([35m1[39m)[33m;[39m
+     [90m 218 |[39m     expect(([36mawait[39m ctx[33m.[39mapi[33m.[39m[36mget[39m([32m'/api/materials'[39m)[33m.[39m[36mset[39m([33mS3[39m[33m.[39mh))[33m.[39mbody[33m.[39mitems)[33m.[39mtoHaveLength([35m0[39m)[33m;[39m
+     [90m 219 |[39m     expect(([36mawait[39m ctx[33m.[39mapi[33m.[39m[36mget[39m([32m`/api/materials/${mat._id}/file`[39m)[33m.[39m[36mset[39m([33mS3[39m[33m.[39mh))[33m.[39mstatus)[33m.[39mtoBe([35m403[39m)[33m;[39m[0m
+
+      at Object.toBe (tests/engagement.test.js:216:23)
+
+  ● certificates › issue → student sees & downloads PDF; others cannot; revoke hides it
+
+    timeout waiting for notification:new
+
+    [0m [90m 45 |[39m [36mexport[39m [36mconst[39m emitAck [33m=[39m (socket[33m,[39m event[33m,[39m payload) [33m=>[39m [36mnew[39m [33mPromise[39m((res) [33m=>[39m socket[33m.[39memit(event[33m,[39m payload[33m,[39m res))[33m;[39m
+     [90m 46 |[39m [36mexport[39m [36mconst[39m waitFor [33m=[39m (socket[33m,[39m event[33m,[39m pred [33m=[39m () [33m=>[39m [36mtrue[39m[33m,[39m ms [33m=[39m [35m4000[39m) [33m=>[39m [36mnew[39m [33mPromise[39m((resolve[33m,[39m reject) [33m=>[39m {
+    [31m[1m>[22m[39m[90m 47 |[39m   [36mconst[39m t [33m=[39m setTimeout(() [33m=>[39m reject([36mnew[39m [33mError[39m([32m`timeout waiting for ${event}`[39m))[33m,[39m ms)[33m;[39m
+     [90m    |[39m                                     [31m[1m^[22m[39m
+     [90m 48 |[39m   [36mconst[39m h [33m=[39m (p) [33m=>[39m { [36mif[39m (pred(p)) { clearTimeout(t)[33m;[39m socket[33m.[39moff(event[33m,[39m h)[33m;[39m resolve(p)[33m;[39m } }[33m;[39m
+     [90m 49 |[39m   socket[33m.[39mon(event[33m,[39m h)[33m;[39m
+     [90m 50 |[39m })[33m;[39m[0m
+
+      at Timeout.<anonymous> (tests/helpers.js:47:37)
+
+  ● certificates › issue → student sees & downloads PDF; others cannot; revoke hides it
+
+    timeout waiting for notification:new
+
+    [0m [90m 45 |[39m [36mexport[39m [36mconst[39m emitAck [33m=[39m (socket[33m,[39m event[33m,[39m payload) [33m=>[39m [36mnew[39m [33mPromise[39m((res) [33m=>[39m socket[33m.[39memit(event[33m,[39m payload[33m,[39m res))[33m;[39m
+     [90m 46 |[39m [36mexport[39m [36mconst[39m waitFor [33m=[39m (socket[33m,[39m event[33m,[39m pred [33m=[39m () [33m=>[39m [36mtrue[39m[33m,[39m ms [33m=[39m [35m4000[39m) [33m=>[39m [36mnew[39m [33mPromise[39m((resolve[33m,[39m reject) [33m=>[39m {
+    [31m[1m>[22m[39m[90m 47 |[39m   [36mconst[39m t [33m=[39m setTimeout(() [33m=>[39m reject([36mnew[39m [33mError[39m([32m`timeout waiting for ${event}`[39m))[33m,[39m ms)[33m;[39m
+     [90m    |[39m                                     [31m[1m^[22m[39m
+     [90m 48 |[39m   [36mconst[39m h [33m=[39m (p) [33m=>[39m { [36mif[39m (pred(p)) { clearTimeout(t)[33m;[39m socket[33m.[39moff(event[33m,[39m h)[33m;[39m resolve(p)[33m;[39m } }[33m;[39m
+     [90m 49 |[39m   socket[33m.[39mon(event[33m,[39m h)[33m;[39m
+     [90m 50 |[39m })[33m;[39m[0m
+
+      at Timeout.<anonymous> (tests/helpers.js:47:37)
+
+FAIL tests/learning.test.js (18.578 s)
+  ● Console
+
+    console.log
+      MongoDB connected successfully
+
+      at NativeConnection.log (config/db.js:8:11)
+
+    console.warn
+      MongoDB disconnected
+
+    [0m [90m 14 |[39m
+     [90m 15 |[39m mongoose[33m.[39mconnection[33m.[39mon([32m'disconnected'[39m[33m,[39m () [33m=>[39m {
+    [31m[1m>[22m[39m[90m 16 |[39m   console[33m.[39mwarn([32m'MongoDB disconnected'[39m)[33m;[39m
+     [90m    |[39m           [31m[1m^[22m[39m
+     [90m 17 |[39m })[33m;[39m
+     [90m 18 |[39m
+     [90m 19 |[39m [36mexport[39m [36mconst[39m isDbReady [33m=[39m () [33m=>[39m mongoose[33m.[39mconnection[33m.[39mreadyState [33m===[39m [35m1[39m[33m;[39m[0m
+
+      at NativeConnection.warn (config/db.js:16:11)
+      at NativeConnection.set (node_modules/mongoose/lib/connection.js:149:12)
+      at NativeConnection.onClose (node_modules/mongoose/lib/connection.js:1319:19)
+      at NativeConnection._close (node_modules/mongoose/lib/connection.js:1268:12)
+          at async Promise.all (index 0)
+      at Mongoose.disconnect (node_modules/mongoose/lib/mongoose.js:471:3)
+      at Object.ctx.close (tests/helpers.js:40:5)
+      at Object.<anonymous> (tests/learning.test.js:23:42)
+
+  ● publication, locking and the 4/5 gate › streaming the unlocked video works with Range support (media token) and unauthenticated access is refused
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: 200
+    Received: 302
+
+    [0m [90m 137 |[39m     expect(([36mawait[39m ctx[33m.[39mapi[33m.[39m[36mget[39m([32m`/api/videos/${vids[0]._id}/stream`[39m))[33m.[39mstatus)[33m.[39mtoBe([35m401[39m)[33m;[39m
+     [90m 138 |[39m     [36mconst[39m full [33m=[39m [36mawait[39m ctx[33m.[39mapi[33m.[39m[36mget[39m([32m`/api/videos/${vids[0]._id}/stream?t=${S.mediaToken}`[39m)[33m.[39mbuffer([36mtrue[39m)[33m.[39mparse((res[33m,[39m cb) [33m=>[39m { [36mconst[39m c [33m=[39m [][33m;[39m res[33m.[39mon([32m'data'[39m[33m,[39m (d) [33m=>[39m c[33m.[39mpush(d))[33m;[39m res[33m.[39mon([32m'end'[39m[33m,[39m () [33m=>[39m cb([36mnull[39m[33m,[39m [33mBuffer[39m[33m.[39mconcat(c)))[33m;[39m })[33m;[39m
+    [31m[1m>[22m[39m[90m 139 |[39m     expect(full[33m.[39mstatus)[33m.[39mtoBe([35m200[39m)[33m;[39m
+     [90m     |[39m                         [31m[1m^[22m[39m
+     [90m 140 |[39m     expect(full[33m.[39mheaders[[32m'accept-ranges'[39m])[33m.[39mtoBe([32m'bytes'[39m)[33m;[39m
+     [90m 141 |[39m     expect(full[33m.[39mbody[33m.[39mlength)[33m.[39mtoBeGreaterThan([35m40000[39m)[33m;[39m
+     [90m 142 |[39m     [36mconst[39m part [33m=[39m [36mawait[39m ctx[33m.[39mapi[33m.[39m[36mget[39m([32m`/api/videos/${vids[0]._id}/stream?t=${S.mediaToken}`[39m)[33m.[39m[36mset[39m([32m'Range'[39m[33m,[39m [32m'bytes=0-99'[39m)[33m.[39mbuffer([36mtrue[39m)[33m.[39mparse((res[33m,[39m cb) [33m=>[39m { [36mconst[39m c [33m=[39m [][33m;[39m res[33m.[39mon([32m'data'[39m[33m,[39m (d) [33m=>[39m c[33m.[39mpush(d))[33m;[39m res[33m.[39mon([32m'end'[39m[33m,[39m () [33m=>[39m cb([36mnull[39m[33m,[39m [33mBuffer[39m[33m.[39mconcat(c)))[33m;[39m })[33m;[39m[0m
+
+      at Object.toBe (tests/learning.test.js:139:25)
+
+  ● weekly quizzes › Gemini generation returns reviewable questions; creating + publishing weekly quiz
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: 200
+    Received: 500
+
+    [0m [90m 286 |[39m     [36mconst[39m ss [33m=[39m [36mawait[39m ctx[33m.[39mconnect([33mS[39m[33m.[39mtoken)[33m;[39m
+     [90m 287 |[39m     [36mconst[39m note [33m=[39m waitFor(ss[33m,[39m [32m'notification:new'[39m[33m,[39m (n) [33m=>[39m n[33m.[39mtype [33m===[39m [32m'quiz_published'[39m)[33m;[39m
+    [31m[1m>[22m[39m[90m 288 |[39m     expect(([36mawait[39m ctx[33m.[39mapi[33m.[39mpost([32m`/api/trainer/quizzes/${wq._id}/publish`[39m)[33m.[39m[36mset[39m([33mT[39m[33m.[39mh))[33m.[39mstatus)[33m.[39mtoBe([35m200[39m)[33m;[39m
+     [90m     |[39m                                                                                            [31m[1m^[22m[39m
+     [90m 289 |[39m     [36mawait[39m note[33m;[39m
+     [90m 290 |[39m   })[33m;[39m
+     [90m 291 |[39m   test([32m'student takes weekly quiz: proportional marks, single attempt, outside window blocked'[39m[33m,[39m [36masync[39m () [33m=>[39m {[0m
+
+      at Object.toBe (tests/learning.test.js:288:92)
+
+FAIL tests/audit_new.test.js (16.84 s)
+  ● Console
+
+    console.log
+      MongoDB connected successfully
+
+      at NativeConnection.log (config/db.js:8:11)
+
+    console.log
+      Super Admin credentials verified: admin@test.io
+
+      at log (utils/ensureAdmin.js:58:13)
+
+    console.warn
+      MongoDB disconnected
+
+    [0m [90m 14 |[39m
+     [90m 15 |[39m mongoose[33m.[39mconnection[33m.[39mon([32m'disconnected'[39m[33m,[39m () [33m=>[39m {
+    [31m[1m>[22m[39m[90m 16 |[39m   console[33m.[39mwarn([32m'MongoDB disconnected'[39m)[33m;[39m
+     [90m    |[39m           [31m[1m^[22m[39m
+     [90m 17 |[39m })[33m;[39m
+     [90m 18 |[39m
+     [90m 19 |[39m [36mexport[39m [36mconst[39m isDbReady [33m=[39m () [33m=>[39m mongoose[33m.[39mconnection[33m.[39mreadyState [33m===[39m [35m1[39m[33m;[39m[0m
+
+      at NativeConnection.warn (config/db.js:16:11)
+      at NativeConnection.set (node_modules/mongoose/lib/connection.js:149:12)
+      at NativeConnection.onClose (node_modules/mongoose/lib/connection.js:1319:19)
+      at NativeConnection._close (node_modules/mongoose/lib/connection.js:1268:12)
+          at async Promise.all (index 0)
+      at Mongoose.disconnect (node_modules/mongoose/lib/mongoose.js:471:3)
+      at Object.ctx.close (tests/helpers.js:40:5)
+      at Object.<anonymous> (tests/audit_new.test.js:54:3)
+
+  ● F. Attendance full flow integration › student joins → GET /attendance shows inClass: true
+
+    TypeError: Cannot read properties of undefined (reading '_id')
+
+    [0m [90m 333 |[39m
+     [90m 334 |[39m   test([32m'student joins → GET /attendance shows inClass: true'[39m[33m,[39m [36masync[39m () [33m=>[39m {
+    [31m[1m>[22m[39m[90m 335 |[39m     [36mconst[39m j [33m=[39m [36mawait[39m emitAck(ss1[33m,[39m [32m'attendance:join'[39m[33m,[39m { liveClassId[33m:[39m cls[33m.[39m_id })[33m;[39m
+     [90m     |[39m                                                                        [31m[1m^[22m[39m
+     [90m 336 |[39m     expect(j[33m.[39mok)[33m.[39mtoBe([36mtrue[39m)[33m;[39m
+     [90m 337 |[39m     expect(j[33m.[39minClass)[33m.[39mtoBe([36mtrue[39m)[33m;[39m
+     [90m 338 |[39m[0m
+
+      at Object._id (tests/audit_new.test.js:335:72)
+
+  ● F. Attendance full flow integration › absent student shows status: absent and totalSeconds: 0
+
+    TypeError: Cannot read properties of undefined (reading '_id')
+
+    [0m [90m 346 |[39m
+     [90m 347 |[39m   test([32m'absent student shows status: absent and totalSeconds: 0'[39m[33m,[39m [36masync[39m () [33m=>[39m {
+    [31m[1m>[22m[39m[90m 348 |[39m     [36mconst[39m att [33m=[39m [36mawait[39m ctx[33m.[39mapi[33m.[39m[36mget[39m([32m`/api/live/${cls._id}/attendance`[39m)[33m.[39m[36mset[39m([33mT1[39m[33m.[39mh)[33m;[39m
+     [90m     |[39m                                                    [31m[1m^[22m[39m
+     [90m 349 |[39m     [36mconst[39m row2 [33m=[39m att[33m.[39mbody[33m.[39mrows[33m.[39mfind((r) [33m=>[39m [33mString[39m(r[33m.[39mstudent[33m.[39m_id) [33m===[39m [33mString[39m([33mS2[39m[33m.[39mid))[33m;[39m
+     [90m 350 |[39m     expect(row2[33m.[39mstatus)[33m.[39mtoBe([32m'absent'[39m)[33m;[39m
+     [90m 351 |[39m     expect(row2[33m.[39mtotalSeconds)[33m.[39mtoBe([35m0[39m)[33m;[39m[0m
+
+      at Object._id (tests/audit_new.test.js:348:52)
+
+  ● F. Attendance full flow integration › student leaves → GET /attendance shows leftAt, positive seconds, and partial status
+
+    TypeError: Cannot read properties of undefined (reading '_id')
+
+    [0m [90m 355 |[39m   test([32m'student leaves → GET /attendance shows leftAt, positive seconds, and partial status'[39m[33m,[39m [36masync[39m () [33m=>[39m {
+     [90m 356 |[39m     [36mawait[39m sleep([35m1200[39m)[33m;[39m
+    [31m[1m>[22m[39m[90m 357 |[39m     [36mconst[39m lv [33m=[39m [36mawait[39m emitAck(ss1[33m,[39m [32m'attendance:leave'[39m[33m,[39m { liveClassId[33m:[39m cls[33m.[39m_id })[33m;[39m
+     [90m     |[39m                                                                          [31m[1m^[22m[39m
+     [90m 358 |[39m     expect(lv[33m.[39mok)[33m.[39mtoBe([36mtrue[39m)[33m;[39m
+     [90m 359 |[39m     expect(lv[33m.[39minClass)[33m.[39mtoBe([36mfalse[39m)[33m;[39m
+     [90m 360 |[39m     expect(lv[33m.[39mtotalSeconds)[33m.[39mtoBeGreaterThanOrEqual([35m1[39m)[33m;[39m[0m
+
+      at Object._id (tests/audit_new.test.js:357:74)
+
+  ● F. Attendance full flow integration › duration does NOT increase after leaving
+
+    TypeError: Cannot read properties of undefined (reading '_id')
+
+    [0m [90m 371 |[39m   test([32m'duration does NOT increase after leaving'[39m[33m,[39m [36masync[39m () [33m=>[39m {
+     [90m 372 |[39m     [36mawait[39m sleep([35m1200[39m)[33m;[39m
+    [31m[1m>[22m[39m[90m 373 |[39m     [36mconst[39m att [33m=[39m [36mawait[39m ctx[33m.[39mapi[33m.[39m[36mget[39m([32m`/api/live/${cls._id}/attendance`[39m)[33m.[39m[36mset[39m([33mT1[39m[33m.[39mh)[33m;[39m
+     [90m     |[39m                                                    [31m[1m^[22m[39m
+     [90m 374 |[39m     [36mconst[39m row [33m=[39m att[33m.[39mbody[33m.[39mrows[33m.[39mfind((r) [33m=>[39m [33mString[39m(r[33m.[39mstudent[33m.[39m_id) [33m===[39m [33mString[39m([33mS1[39m[33m.[39mid))[33m;[39m
+     [90m 375 |[39m     expect(row[33m.[39mtotalSeconds)[33m.[39mtoBe(leftSeconds)[33m;[39m
+     [90m 376 |[39m     expect(row[33m.[39minClass)[33m.[39mtoBe([36mfalse[39m)[33m;[39m[0m
+
+      at Object._id (tests/audit_new.test.js:373:52)
+
+  ● F. Attendance full flow integration › student portal GET /live returns myAttendance matching trainer view
+
+    TypeError: Cannot read properties of undefined (reading '_id')
+
+    [0m [90m 378 |[39m
+     [90m 379 |[39m   test([32m'student portal GET /live returns myAttendance matching trainer view'[39m[33m,[39m [36masync[39m () [33m=>[39m {
+    [31m[1m>[22m[39m[90m 380 |[39m     [36mconst[39m trainerAtt [33m=[39m [36mawait[39m ctx[33m.[39mapi[33m.[39m[36mget[39m([32m`/api/live/${cls._id}/attendance`[39m)[33m.[39m[36mset[39m([33mT1[39m[33m.[39mh)[33m;[39m
+     [90m     |[39m                                                           [31m[1m^[22m[39m
+     [90m 381 |[39m     [36mconst[39m trainerRow [33m=[39m trainerAtt[33m.[39mbody[33m.[39mrows[33m.[39mfind((r) [33m=>[39m [33mString[39m(r[33m.[39mstudent[33m.[39m_id) [33m===[39m [33mString[39m([33mS1[39m[33m.[39mid))[33m;[39m
+     [90m 382 |[39m
+     [90m 383 |[39m     [36mconst[39m studentLive [33m=[39m [36mawait[39m ctx[33m.[39mapi[33m.[39m[36mget[39m([32m'/api/live'[39m)[33m.[39m[36mset[39m([33mS1[39m[33m.[39mh)[33m;[39m[0m
+
+      at Object._id (tests/audit_new.test.js:380:59)
+
+
+  ● Test suite failed to run
+
+    timeout waiting for notification:new
+
+    [0m [90m 45 |[39m [36mexport[39m [36mconst[39m emitAck [33m=[39m (socket[33m,[39m event[33m,[39m payload) [33m=>[39m [36mnew[39m [33mPromise[39m((res) [33m=>[39m socket[33m.[39memit(event[33m,[39m payload[33m,[39m res))[33m;[39m
+     [90m 46 |[39m [36mexport[39m [36mconst[39m waitFor [33m=[39m (socket[33m,[39m event[33m,[39m pred [33m=[39m () [33m=>[39m [36mtrue[39m[33m,[39m ms [33m=[39m [35m4000[39m) [33m=>[39m [36mnew[39m [33mPromise[39m((resolve[33m,[39m reject) [33m=>[39m {
+    [31m[1m>[22m[39m[90m 47 |[39m   [36mconst[39m t [33m=[39m setTimeout(() [33m=>[39m reject([36mnew[39m [33mError[39m([32m`timeout waiting for ${event}`[39m))[33m,[39m ms)[33m;[39m
+     [90m    |[39m                                     [31m[1m^[22m[39m
+     [90m 48 |[39m   [36mconst[39m h [33m=[39m (p) [33m=>[39m { [36mif[39m (pred(p)) { clearTimeout(t)[33m;[39m socket[33m.[39moff(event[33m,[39m h)[33m;[39m resolve(p)[33m;[39m } }[33m;[39m
+     [90m 49 |[39m   socket[33m.[39mon(event[33m,[39m h)[33m;[39m
+     [90m 50 |[39m })[33m;[39m[0m
+
+      at Timeout._onTimeout (tests/helpers.js:47:37)
+
+FAIL tests/certificates_workflow.test.js (13.922 s)
+  ● Console
+
+    console.log
+      MongoDB connected successfully
+
+      at NativeConnection.log (config/db.js:8:11)
+
+    console.warn
+      MongoDB disconnected
+
+    [0m [90m 14 |[39m
+     [90m 15 |[39m mongoose[33m.[39mconnection[33m.[39mon([32m'disconnected'[39m[33m,[39m () [33m=>[39m {
+    [31m[1m>[22m[39m[90m 16 |[39m   console[33m.[39mwarn([32m'MongoDB disconnected'[39m)[33m;[39m
+     [90m    |[39m           [31m[1m^[22m[39m
+     [90m 17 |[39m })[33m;[39m
+     [90m 18 |[39m
+     [90m 19 |[39m [36mexport[39m [36mconst[39m isDbReady [33m=[39m () [33m=>[39m mongoose[33m.[39mconnection[33m.[39mreadyState [33m===[39m [35m1[39m[33m;[39m[0m
+
+      at NativeConnection.warn (config/db.js:16:11)
+      at NativeConnection.set (node_modules/mongoose/lib/connection.js:149:12)
+      at NativeConnection.onClose (node_modules/mongoose/lib/connection.js:1319:19)
+      at NativeConnection._close (node_modules/mongoose/lib/connection.js:1268:12)
+          at async Promise.all (index 0)
+      at Mongoose.disconnect (node_modules/mongoose/lib/mongoose.js:471:3)
+      at Object.ctx.close (tests/helpers.js:40:5)
+      at Object.<anonymous> (tests/certificates_workflow.test.js:55:14)
+
+  ● Certificate approval, PDF generation, and verification workflow › prevents issuing to incomplete students, supports edit/send/resend/download/verify, and isolates student access
+
+    expect(received).toBeTruthy()
+
+    Received: undefined
+
+    [0m [90m 79 |[39m     expect(elig[33m.[39mstatus)[33m.[39mtoBe([35m200[39m)[33m;[39m
+     [90m 80 |[39m     [36mconst[39m rec [33m=[39m elig[33m.[39mbody[33m.[39mitems[33m.[39mfind((r) [33m=>[39m [33mString[39m(r[33m.[39mstudent[33m?[39m[33m.[39m_id [33m||[39m r[33m.[39mstudent) [33m===[39m student1[33m.[39mid)[33m;[39m
+    [31m[1m>[22m[39m[90m 81 |[39m     expect(rec)[33m.[39mtoBeTruthy()[33m;[39m
+     [90m    |[39m                 [31m[1m^[22m[39m
+     [90m 82 |[39m     expect(rec[33m.[39mstatus)[33m.[39mtoBe([32m'pending'[39m)[33m;[39m
+     [90m 83 |[39m
+     [90m 84 |[39m     [90m// Pending certificate is not yet valid on verify[39m[0m
+
+      at Object.toBeTruthy (tests/certificates_workflow.test.js:81:17)
+
+FAIL tests/admin_video_preview.test.js (12.814 s)
+  ● Console
+
+    console.log
+      MongoDB connected successfully
+
+      at NativeConnection.log (config/db.js:8:11)
+
+    console.warn
+      MongoDB disconnected
+
+    [0m [90m 14 |[39m
+     [90m 15 |[39m mongoose[33m.[39mconnection[33m.[39mon([32m'disconnected'[39m[33m,[39m () [33m=>[39m {
+    [31m[1m>[22m[39m[90m 16 |[39m   console[33m.[39mwarn([32m'MongoDB disconnected'[39m)[33m;[39m
+     [90m    |[39m           [31m[1m^[22m[39m
+     [90m 17 |[39m })[33m;[39m
+     [90m 18 |[39m
+     [90m 19 |[39m [36mexport[39m [36mconst[39m isDbReady [33m=[39m () [33m=>[39m mongoose[33m.[39mconnection[33m.[39mreadyState [33m===[39m [35m1[39m[33m;[39m[0m
+
+      at NativeConnection.warn (config/db.js:16:11)
+      at NativeConnection.set (node_modules/mongoose/lib/connection.js:149:12)
+      at NativeConnection.onClose (node_modules/mongoose/lib/connection.js:1319:19)
+      at NativeConnection._close (node_modules/mongoose/lib/connection.js:1268:12)
+          at async Promise.all (index 0)
+      at Mongoose.disconnect (node_modules/mongoose/lib/mongoose.js:471:3)
+      at Object.ctx.close (tests/helpers.js:40:5)
+      at Object.<anonymous> (tests/admin_video_preview.test.js:55:5)
+
+  ● Admin video preview & streaming › allows admin to preview both draft and published videos with range support without affecting status or student progress
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: 200
+    Received: 302
+
+    [0m [90m 75 |[39m
+     [90m 76 |[39m       [36mconst[39m fullStream [33m=[39m [36mawait[39m ctx[33m.[39mapi[33m.[39m[36mget[39m([32m`${prev.body.streamUrl}?t=${encodeURIComponent(prev.body.mediaToken)}`[39m)[33m;[39m
+    [31m[1m>[22m[39m[90m 77 |[39m       expect(fullStream[33m.[39mstatus)[33m.[39mtoBe([35m200[39m)[33m;[39m
+     [90m    |[39m                                 [31m[1m^[22m[39m
+     [90m 78 |[39m       expect(fullStream[33m.[39mheaders[[32m'accept-ranges'[39m])[33m.[39mtoBe([32m'bytes'[39m)[33m;[39m
+     [90m 79 |[39m
+     [90m 80 |[39m       [36mconst[39m rangeStream [33m=[39m [36mawait[39m ctx[33m.[39mapi[0m
+
+      at Object.toBe (tests/admin_video_preview.test.js:77:33)
+
+  ● Admin video preview & streaming › returns clear 404 when video file is missing or deleted from storage
+
+    ENOENT: no such file or directory, unlink 'C:\Users\acer\Downloads\eco-friendly-tech-lms-redesign-v2\server\uploads\private\1795868213923-5145769f-lesson.mp4'
+
+    [0m [90m 108 |[39m     [36mconst[39m dbVid [33m=[39m [36mawait[39m [33mVideo[39m[33m.[39mfindById(draftVideo[33m.[39m_id)[33m;[39m
+     [90m 109 |[39m     [36mconst[39m storedPath [33m=[39m path[33m.[39mjoin([33mPRIVATE_DIR[39m[33m,[39m path[33m.[39mbasename(dbVid[33m.[39mfile[33m.[39mkey))[33m;[39m
+    [31m[1m>[22m[39m[90m 110 |[39m     [36mawait[39m fs[33m.[39mpromises[33m.[39munlink(storedPath)[33m;[39m
+     [90m     |[39m     [31m[1m^[22m[39m
+     [90m 111 |[39m
+     [90m 112 |[39m     [36mconst[39m missingFile [33m=[39m [36mawait[39m ctx[33m.[39mapi[33m.[39m[36mget[39m([32m`/api/admin/videos/${draftVideo._id}/preview`[39m)[33m.[39m[36mset[39m(ctx[33m.[39madminAuth[33m.[39mh)[33m;[39m
+     [90m 113 |[39m     expect(missingFile[33m.[39mstatus)[33m.[39mtoBe([35m404[39m)[33m;[39m[0m
+
+      at Object.<anonymous> (tests/admin_video_preview.test.js:110:5)
+
+FAIL tests/audit_functional_sandbox.test.js (8.757 s)
+  ● Console
+
+    console.log
+      Super Admin credentials verified: admin@test.io
+
+      at log (utils/ensureAdmin.js:58:13)
+
+    console.warn
+      Special trainer permission check notice: Cannot call `users.updateOne()` before initial connection is complete if `bufferCommands = false`. Make sure you `await mongoose.connect()` if you have `bufferCommands = false`.
+
+    [0m [90m 31 |[39m     }
+     [90m 32 |[39m   } [36mcatch[39m (err) {
+    [31m[1m>[22m[39m[90m 33 |[39m     console[33m.[39mwarn([32m'Special trainer permission check notice:'[39m[33m,[39m err[33m.[39mmessage)[33m;[39m
+     [90m    |[39m             [31m[1m^[22m[39m
+     [90m 34 |[39m   }
+     [90m 35 |[39m }
+     [90m 36 |[39m[0m
+
+      at warn (utils/ensureAdmin.js:33:13)
+      at ensureAdmin (utils/ensureAdmin.js:61:3)
+      at Object.<anonymous> (tests/audit_functional_sandbox.test.js:395:7)
+
+    console.error
+      [Socket Chat Error] Mongo sensitive internal error
+
+    [0m [90m 22 |[39m       reply({ ok[33m:[39m [36mtrue[39m[33m,[39m [33m...[39m(result [33m||[39m {}) })[33m;[39m
+     [90m 23 |[39m     } [36mcatch[39m (e) {
+    [31m[1m>[22m[39m[90m 24 |[39m       console[33m.[39merror([32m'[Socket Chat Error]'[39m[33m,[39m e[33m.[39mmessage [33m||[39m e)[33m;[39m
+     [90m    |[39m               [31m[1m^[22m[39m
+     [90m 25 |[39m       [36mif[39m (e[33m.[39mstack [33m&&[39m ([33m![39me[33m.[39mstatus [33m||[39m e[33m.[39mstatus [33m>=[39m [35m500[39m)) {
+     [90m 26 |[39m         console[33m.[39merror(e[33m.[39mstack)[33m;[39m
+     [90m 27 |[39m       }[0m
+
+      at EventEmitter.error (sockets/chat.js:24:15)
+
+    console.error
+      Error: Mongo sensitive internal error
+          at model.<anonymous> (C:\Users\acer\Downloads\eco-friendly-tech-lms-redesign-v2\server\tests\audit_functional_sandbox.test.js:1059:71)
+          at C:\Users\acer\Downloads\eco-friendly-tech-lms-redesign-v2\server\node_modules\jest-mock\build\index.js:397:39
+          at model.<anonymous> (C:\Users\acer\Downloads\eco-friendly-tech-lms-redesign-v2\server\node_modules\jest-mock\build\index.js:404:13)
+          at model.mockConstructor [as find] (C:\Users\acer\Downloads\eco-friendly-tech-lms-redesign-v2\server\node_modules\jest-mock\build\index.js:148:19)
+          at find (C:\Users\acer\Downloads\eco-friendly-tech-lms-redesign-v2\server\services\access.js:64:28)
+          at trainersOfStudent (C:\Users\acer\Downloads\eco-friendly-tech-lms-redesign-v2\server\services\chat.js:47:28)
+          at resolvePair (C:\Users\acer\Downloads\eco-friendly-tech-lms-redesign-v2\server\services\chat.js:111:70)
+          at sendMessage (C:\Users\acer\Downloads\eco-friendly-tech-lms-redesign-v2\server\sockets\chat.js:36:21)
+          at EventEmitter.fn (C:\Users\acer\Downloads\eco-friendly-tech-lms-redesign-v2\server\sockets\chat.js:21:28)
+          at EventEmitter.emit (node:events:509:28)
+          at origEmit (C:\Users\acer\Downloads\eco-friendly-tech-lms-redesign-v2\server\tests\audit_functional_sandbox.test.js:246:7)
+          at new Promise (<anonymous>)
+          at trigger (C:\Users\acer\Downloads\eco-friendly-tech-lms-redesign-v2\server\tests\audit_functional_sandbox.test.js:245:34)
+          at Object.trigger (C:\Users\acer\Downloads\eco-friendly-tech-lms-redesign-v2\server\tests\audit_functional_sandbox.test.js:1060:26)
+          at Promise.then.completed (C:\Users\acer\Downloads\eco-friendly-tech-lms-redesign-v2\server\node_modules\jest-circus\build\utils.js:298:28)
+          at new Promise (<anonymous>)
+          at callAsyncCircusFn (C:\Users\acer\Downloads\eco-friendly-tech-lms-redesign-v2\server\node_modules\jest-circus\build\utils.js:231:10)
+          at _callCircusTest (C:\Users\acer\Downloads\eco-friendly-tech-lms-redesign-v2\server\node_modules\jest-circus\build\run.js:316:40)
+          at _runTest (C:\Users\acer\Downloads\eco-friendly-tech-lms-redesign-v2\server\node_modules\jest-circus\build\run.js:252:3)
+          at _runTestsForDescribeBlock (C:\Users\acer\Downloads\eco-friendly-tech-lms-redesign-v2\server\node_modules\jest-circus\build\run.js:126:9)
+          at _runTestsForDescribeBlock (C:\Users\acer\Downloads\eco-friendly-tech-lms-redesign-v2\server\node_modules\jest-circus\build\run.js:121:9)
+          at run (C:\Users\acer\Downloads\eco-friendly-tech-lms-redesign-v2\server\node_modules\jest-circus\build\run.js:71:3)
+          at runAndTransformResultsToJestFormat (C:\Users\acer\Downloads\eco-friendly-tech-lms-redesign-v2\server\node_modules\jest-circus\build\legacy-code-todo-rewrite\jestAdapterInit.js:122:21)
+          at jestAdapter (C:\Users\acer\Downloads\eco-friendly-tech-lms-redesign-v2\server\node_modules\jest-circus\build\legacy-code-todo-rewrite\jestAdapter.js:79:19)
+          at runTestInternal (C:\Users\acer\Downloads\eco-friendly-tech-lms-redesign-v2\server\node_modules\jest-runner\build\runTest.js:367:16)
+          at runTest (C:\Users\acer\Downloads\eco-friendly-tech-lms-redesign-v2\server\node_modules\jest-runner\build\runTest.js:444:34)
+
+    [0m [90m 24 |[39m       console[33m.[39merror([32m'[Socket Chat Error]'[39m[33m,[39m e[33m.[39mmessage [33m||[39m e)[33m;[39m
+     [90m 25 |[39m       [36mif[39m (e[33m.[39mstack [33m&&[39m ([33m![39me[33m.[39mstatus [33m||[39m e[33m.[39mstatus [33m>=[39m [35m500[39m)) {
+    [31m[1m>[22m[39m[90m 26 |[39m         console[33m.[39merror(e[33m.[39mstack)[33m;[39m
+     [90m    |[39m                 [31m[1m^[22m[39m
+     [90m 27 |[39m       }
+     [90m 28 |[39m       [90m// AUDIT FIX: Mask internal 5xx error messages on socket acks like attendance.js and error.js[39m
+     [90m 29 |[39m       [36mconst[39m userMessage [33m=[39m e[33m.[39mstatus [33m&&[39m e[33m.[39mstatus [33m<[39m [35m500[39m [33m?[39m e[33m.[39mmessage [33m:[39m [32m'Could not complete the request'[39m[33m;[39m[0m
+
+      at EventEmitter.error (sockets/chat.js:26:17)
+
+    console.error
+      [Socket Chat Error] Write a message or attach a file
+
+    [0m [90m 22 |[39m       reply({ ok[33m:[39m [36mtrue[39m[33m,[39m [33m...[39m(result [33m||[39m {}) })[33m;[39m
+     [90m 23 |[39m     } [36mcatch[39m (e) {
+    [31m[1m>[22m[39m[90m 24 |[39m       console[33m.[39merror([32m'[Socket Chat Error]'[39m[33m,[39m e[33m.[39mmessage [33m||[39m e)[33m;[39m
+     [90m    |[39m               [31m[1m^[22m[39m
+     [90m 25 |[39m       [36mif[39m (e[33m.[39mstack [33m&&[39m ([33m![39me[33m.[39mstatus [33m||[39m e[33m.[39mstatus [33m>=[39m [35m500[39m)) {
+     [90m 26 |[39m         console[33m.[39merror(e[33m.[39mstack)[33m;[39m
+     [90m 27 |[39m       }[0m
+
+      at EventEmitter.error (sockets/chat.js:24:15)
+
+  ● 1. Authentication › login valid with matching portal returns token, mediaToken, and user
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: 200
+    Received: 500
+
+    [0m [90m 287 |[39m       body[33m:[39m { email[33m:[39m trainer[33m.[39memail[33m,[39m password[33m:[39m [32m'Secret123!'[39m[33m,[39m portal[33m:[39m [32m'trainer'[39m }[33m,[39m
+     [90m 288 |[39m     })[33m;[39m
+    [31m[1m>[22m[39m[90m 289 |[39m     expect(r[33m.[39mstatus)[33m.[39mtoBe([35m200[39m)[33m;[39m
+     [90m     |[39m                      [31m[1m^[22m[39m
+     [90m 290 |[39m     expect(r[33m.[39mbody[33m.[39mtoken)[33m.[39mtoBeTruthy()[33m;[39m
+     [90m 291 |[39m     expect(r[33m.[39mbody[33m.[39mmediaToken)[33m.[39mtoBeTruthy()[33m;[39m
+     [90m 292 |[39m     expect(r[33m.[39mbody[33m.[39muser[33m.[39mrole)[33m.[39mtoBe([32m'trainer'[39m)[33m;[39m[0m
+
+      at Object.toBe (tests/audit_functional_sandbox.test.js:289:22)
+
+  ● 3. Courses › course reassignment fanout emits assignment:changed to both old and new trainers/students
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: 200
+    Received: 500
+
+    [0m [90m 499 |[39m       body[33m:[39m { trainerId[33m:[39m [33mTRAINER2_ID[39m }[33m,[39m
+     [90m 500 |[39m     })[33m;[39m
+    [31m[1m>[22m[39m[90m 501 |[39m     expect(r[33m.[39mstatus)[33m.[39mtoBe([35m200[39m)[33m;[39m
+     [90m     |[39m                      [31m[1m^[22m[39m
+     [90m 502 |[39m     expect(emitted[33m.[39msome((e) [33m=>[39m e[33m.[39mroom [33m===[39m [32m`user:${TRAINER1_ID}`[39m [33m&&[39m e[33m.[39mpayload[33m.[39mtype [33m===[39m [32m'course_removed'[39m))[33m.[39mtoBe([36mtrue[39m)[33m;[39m
+     [90m 503 |[39m     expect(emitted[33m.[39msome((e) [33m=>[39m e[33m.[39mroom [33m===[39m [32m`user:${STUDENT1_ID}`[39m [33m&&[39m e[33m.[39mpayload[33m.[39mtype [33m===[39m [32m'course_removed'[39m))[33m.[39mtoBe([36mtrue[39m)[33m;[39m
+     [90m 504 |[39m     expect(emitted[33m.[39msome((e) [33m=>[39m e[33m.[39mroom [33m===[39m [32m`user:${TRAINER2_ID}`[39m [33m&&[39m e[33m.[39mpayload[33m.[39mtype [33m===[39m [32m'course'[39m))[33m.[39mtoBe([36mtrue[39m)[33m;[39m[0m
+
+      at Object.toBe (tests/audit_functional_sandbox.test.js:501:22)
+
+PASS tests/certificate_workflow.test.js (30.952 s)
+PASS tests/trainer_safe_deletion.test.js (24.174 s)
+PASS tests/slice1.test.js (16.392 s)
+  ● Console
+
+    console.log
+      MongoDB connected successfully
+
+      at NativeConnection.log (config/db.js:8:11)
+
+    console.error
+      [Socket Chat Error] You can only chat with your assigned trainer
+
+    [0m [90m 22 |[39m       reply({ ok[33m:[39m [36mtrue[39m[33m,[39m [33m...[39m(result [33m||[39m {}) })[33m;[39m
+     [90m 23 |[39m     } [36mcatch[39m (e) {
+    [31m[1m>[22m[39m[90m 24 |[39m       console[33m.[39merror([32m'[Socket Chat Error]'[39m[33m,[39m e[33m.[39mmessage [33m||[39m e)[33m;[39m
+     [90m    |[39m               [31m[1m^[22m[39m
+     [90m 25 |[39m       [36mif[39m (e[33m.[39mstack [33m&&[39m ([33m![39me[33m.[39mstatus [33m||[39m e[33m.[39mstatus [33m>=[39m [35m500[39m)) {
+     [90m 26 |[39m         console[33m.[39merror(e[33m.[39mstack)[33m;[39m
+     [90m 27 |[39m       }[0m
+
+      at Socket.error (sockets/chat.js:24:15)
+
+    console.warn
+      MongoDB disconnected
+
+    [0m [90m 14 |[39m
+     [90m 15 |[39m mongoose[33m.[39mconnection[33m.[39mon([32m'disconnected'[39m[33m,[39m () [33m=>[39m {
+    [31m[1m>[22m[39m[90m 16 |[39m   console[33m.[39mwarn([32m'MongoDB disconnected'[39m)[33m;[39m
+     [90m    |[39m           [31m[1m^[22m[39m
+     [90m 17 |[39m })[33m;[39m
+     [90m 18 |[39m
+     [90m 19 |[39m [36mexport[39m [36mconst[39m isDbReady [33m=[39m () [33m=>[39m mongoose[33m.[39mconnection[33m.[39mreadyState [33m===[39m [35m1[39m[33m;[39m[0m
+
+      at NativeConnection.warn (config/db.js:16:11)
+      at NativeConnection.set (node_modules/mongoose/lib/connection.js:149:12)
+      at NativeConnection.onClose (node_modules/mongoose/lib/connection.js:1319:19)
+      at NativeConnection._close (node_modules/mongoose/lib/connection.js:1268:12)
+          at async Promise.all (index 0)
+      at Mongoose.disconnect (node_modules/mongoose/lib/mongoose.js:471:3)
+      at Object.ctx.close (tests/helpers.js:40:5)
+      at Object.<anonymous> (tests/slice1.test.js:6:24)
+
+PASS tests/certificate_pdf_unit.test.js (13.574 s)
+PASS tests/admin_reports.test.js (9.664 s)
+  ● Console
+
+    console.log
+      MongoDB connected successfully
+
+      at NativeConnection.log (config/db.js:8:11)
+
+    console.warn
+      MongoDB disconnected
+
+    [0m [90m 14 |[39m
+     [90m 15 |[39m mongoose[33m.[39mconnection[33m.[39mon([32m'disconnected'[39m[33m,[39m () [33m=>[39m {
+    [31m[1m>[22m[39m[90m 16 |[39m   console[33m.[39mwarn([32m'MongoDB disconnected'[39m)[33m;[39m
+     [90m    |[39m           [31m[1m^[22m[39m
+     [90m 17 |[39m })[33m;[39m
+     [90m 18 |[39m
+     [90m 19 |[39m [36mexport[39m [36mconst[39m isDbReady [33m=[39m () [33m=>[39m mongoose[33m.[39mconnection[33m.[39mreadyState [33m===[39m [35m1[39m[33m;[39m[0m
+
+      at NativeConnection.warn (config/db.js:16:11)
+      at NativeConnection.set (node_modules/mongoose/lib/connection.js:149:12)
+      at NativeConnection.onClose (node_modules/mongoose/lib/connection.js:1319:19)
+      at NativeConnection._close (node_modules/mongoose/lib/connection.js:1268:12)
+          at async Promise.all (index 0)
+      at Mongoose.disconnect (node_modules/mongoose/lib/mongoose.js:471:3)
+      at Object.ctx.close (tests/helpers.js:40:5)
+      at Object.<anonymous> (tests/admin_reports.test.js:21:14)
+
+PASS tests/sakthiganesh_upload_retention.test.js
+  ● Console
+
+    console.log
+      Enabled canUploadWithoutTeam permission for trainer sakthiganesh@ecofriendlytech.com (6b0ac6a085047324c01cd982)
+
+      at log (utils/ensureAdmin.js:30:15)
+
+PASS tests/google_sheets_enquiry.test.js
+  ● Console
+
+    console.info
+      [enquiries] Saved ENQ-MX0DMS26-E12F (MERN Full Stack Development) to Sheet1!A2:I2
+
+      at info (routes/enquiries.js:85:15)
+
+    console.error
+      [enquiries] Failed to append enquiry to Google Sheets: Google Sheets API error
+
+    [0m [90m 85 |[39m       console[33m.[39minfo([32m`[enquiries] Saved ${saved.enquiryId} (${req.body.courseTrack}) to ${saved.updatedRange}`[39m)[33m;[39m
+     [90m 86 |[39m     } [36mcatch[39m (err) {
+    [31m[1m>[22m[39m[90m 87 |[39m       console[33m.[39merror([32m'[enquiries] Failed to append enquiry to Google Sheets:'[39m[33m,[39m err[33m?[39m[33m.[39mmessage [33m||[39m err)[33m;[39m
+     [90m    |[39m               [31m[1m^[22m[39m
+     [90m 88 |[39m       [36mthrow[39m [36mnew[39m [33mApiError[39m([35m502[39m[33m,[39m [32m'Could not save your enquiry right now. Please try again or contact us via WhatsApp.'[39m)[33m;[39m
+     [90m 89 |[39m     }
+     [90m 90 |[39m[0m
+
+      at error (routes/enquiries.js:87:15)
+
+    console.info
+      [enquiries] Saved ENQ-MX0DMS2M-C29F (Data Science) to Sheet1!A2:I2
+
+      at info (routes/enquiries.js:85:15)
+
+PASS tests/atlas_r2_audit.test.js
+PASS tests/r2_storage_unit.test.js
+PASS tests/multi_trainer_course.test.js
+PASS tests/weekly_gemini.test.js
+PASS tests/xlsx_unit.test.js
+
+Test Suites: 6 failed, 12 passed, 18 total
+Tests:       15 failed, 165 passed, 180 total
+Snapshots:   0 total
+Time:        219.401 s, estimated 228 s
+Ran all test suites.
+Force exiting Jest: Have you considered using `--detectOpenHandles` to detect async operations that kept running after all tests finished?

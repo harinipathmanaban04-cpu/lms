@@ -11,6 +11,7 @@ import { localCopy } from '../services/storage.js';
 import { notifyUsers } from '../services/notify.js';
 import { logActivity } from '../services/activity.js';
 import { emitToUser, emitToUsers } from '../services/realtime.js';
+import { config } from '../config/env.js';
 import { questionSchema, publishVideoQuiz, unpublishVideoQuiz } from './videos.js';
 
 const router = Router();
@@ -322,11 +323,18 @@ router.put('/:id', asyncHandler(async (req, res) => {
   const q = await ownQuiz(req);
   if (q.status === 'published') throw new ApiError(409, 'Unpublish the quiz before editing it');
   if (q.kind === 'video') {
-    // AUDIT FIX: Validate video quiz questions with questionSchema (matching learning.test.js expectation)
-    const body = z.object({ title: z.string().trim().min(2).optional(), questions: z.array(questionSchema).max(20) }).parse(req.body);
-    if (body.title) q.title = body.title;
+    const body = z.object({
+      title: z.string().trim().min(2).max(200).optional(),
+      description: z.string().max(5000).optional(),
+      durationMin: z.coerce.number().int().min(0).max(600).optional(),
+      questions: z.array(questionSchema).max(20),
+    }).parse(req.body);
+    if (body.title !== undefined) q.title = body.title;
+    if (body.description !== undefined) q.description = body.description;
+    if (body.durationMin !== undefined) q.durationMin = body.durationMin;
     q.questions = body.questions;
-    q.source = q.source === 'manual' ? 'manual' : q.source; // keep provenance label; edits are reviewed by the trainer
+    q.version = (q.version || 1) + 1;
+    q.source = 'manual';
   } else {
     const body = weeklyBody.parse({ courseId: String(q.course), ...req.body });
     const assignedStudents = body.targetType === 'students' ? uniqIds(body.assignedStudentIds || []).map((id) => mustId(id, 'student')) : [];
@@ -356,8 +364,13 @@ router.put('/:id', asyncHandler(async (req, res) => {
   res.json({ quiz: q });
 }));
 
-// Manual video quiz: create a quiz for a video that has none (or whose generation failed).
-router.post('/video/:videoId', validate(z.object({ title: z.string().trim().optional(), questions: z.array(questionSchema).max(10) })), asyncHandler(async (req, res) => {
+// Manual video quiz: create a quiz for a video that has none (or update draft).
+router.post('/video/:videoId', validate(z.object({
+  title: z.string().trim().min(2).max(200).optional(),
+  description: z.string().max(5000).optional().default(''),
+  durationMin: z.coerce.number().int().min(0).max(600).optional().default(0),
+  questions: z.array(questionSchema).max(10),
+})), asyncHandler(async (req, res) => {
   const v = await Video.findById(mustId(req.params.videoId, 'video'));
   if (!v) throw new ApiError(404, 'Video not found');
   const isOwnSpecialVideo = req.user.canUploadWithoutTeam === true
@@ -366,7 +379,27 @@ router.post('/video/:videoId', validate(z.object({ title: z.string().trim().opti
   if (v.quizStatus === 'generating') throw new ApiError(409, 'Quiz generation is still running');
   const existing = await Quiz.findOne({ video: v._id });
   if (existing?.status === 'published') throw new ApiError(409, 'Unpublish the quiz before replacing its questions');
-  const quiz = await Quiz.findOneAndUpdate({ video: v._id }, { $set: { kind: 'video', course: v.course, trainer: v.trainer, title: req.body.title || `${v.title} – Quiz`, questions: req.body.questions, source: 'manual', status: 'draft' }, $setOnInsert: { uploadedBy: req.user._id, uploadedByName: req.user.name } }, { upsert: true, new: true, setDefaultsOnInsert: true });
+  const nextVersion = existing ? (existing.version || 1) + 1 : 1;
+  const quiz = await Quiz.findOneAndUpdate(
+    { video: v._id },
+    {
+      $set: {
+        kind: 'video',
+        course: v.course,
+        trainer: v.trainer,
+        chapterTitle: v.chapterTitle,
+        title: req.body.title || `${v.title} – Quiz`,
+        description: req.body.description || '',
+        durationMin: req.body.durationMin ?? 0,
+        questions: req.body.questions,
+        version: nextVersion,
+        source: 'manual',
+        status: 'draft',
+      },
+      $setOnInsert: { uploadedBy: req.user._id, uploadedByName: req.user.name },
+    },
+    { upsert: true, new: true, setDefaultsOnInsert: true }
+  );
   v.quizStatus = 'ready'; v.quizSource = 'manual'; v.quizError = '';
   await v.save();
   res.status(201).json({ quiz });
@@ -380,7 +413,10 @@ router.post('/:id/publish', asyncHandler(async (req, res) => {
     const independent = req.body?.independent === true || req.query?.independent === '1';
     if (independent) {
       if (q.questions.length !== config.videoQuizSize) throw new ApiError(409, `A video quiz needs exactly ${config.videoQuizSize} questions before it can be published`);
-      const bad = q.questions.find((item) => item.options.length !== 4 || item.correctIndex == null);
+      const bad = q.questions.find((item) => {
+        const expectedLen = item.type === 'boolean' ? 2 : 4;
+        return item.options.length !== expectedLen || item.correctIndex == null || item.correctIndex < 0 || item.correctIndex >= item.options.length;
+      });
       if (bad) throw new ApiError(409, 'Fix the incomplete quiz questions first');
       q.status = 'published';
       q.publishedAt = new Date();

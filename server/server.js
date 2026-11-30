@@ -1,4 +1,9 @@
+import dns from 'node:dns';
+import net from 'node:net';
 import http from 'http';
+
+try { dns.setDefaultResultOrder('ipv4first'); } catch {}
+try { if (typeof net.setDefaultAutoSelectFamily === 'function') net.setDefaultAutoSelectFamily(false); } catch {}
 import { config, assertConfig } from './config/env.js';
 import { connectDB, disconnectDB } from './config/db.js';
 import { createApp } from './app.js';

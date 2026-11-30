@@ -20,15 +20,18 @@ export async function studentCourseState(studentId, courseId) {
   const videos = await publishedSequence(courseId);
   const progress = await VideoProgress.find({ student: studentId, course: courseId }).lean();
   const byVideo = new Map(progress.map((p) => [String(p.video), p]));
-  const quizzes = await Quiz.find({ video: { $in: videos.map((v) => v._id) } }).select('video status questions').lean();
+  const quizzes = await Quiz.find({ video: { $in: videos.map((v) => v._id) } }).select('video status questions version').lean();
   const quizByVideo = new Map(quizzes.map((q) => [String(q.video), q]));
   let prevPassed = true;
   const items = videos.map((v) => {
     const p = byVideo.get(String(v._id));
     const q = quizByVideo.get(String(v._id));
     const hasQuiz = q?.status === 'published' && (q.questions?.length || 0) === config.videoQuizSize;
+    const quizVersion = q?.version || 1;
+    const validPass = Boolean(p?.passed) && (!p?.passedQuizVersion || !hasQuiz || p.passedQuizVersion >= quizVersion);
     const locked = !prevPassed;
-    const lessonDone = hasQuiz ? Boolean(p?.passed) : Boolean(p?.watchCompleted);
+    // Strict sequential rule: a published quiz AND a passing assessment (>= 4/5) on the current quiz version are mandatory
+    const lessonDone = hasQuiz && validPass;
     const state = {
       _id: v._id, course: v.course, chapterTitle: v.chapterTitle, title: v.title, description: v.description, sequence: v.sequence,
       durationSec: v.durationSec, locked,
@@ -36,6 +39,7 @@ export async function studentCourseState(studentId, courseId) {
       lastPosition: locked ? 0 : p?.lastPosition || 0, maxPosition: locked ? 0 : p?.maxPosition || 0,
       watchedPct: p ? pct(Math.min(p.maxPosition, v.durationSec), v.durationSec) : 0,
       hasQuiz,
+      assessmentPending: Boolean(p?.watchCompleted) && !hasQuiz,
     };
     prevPassed = lessonDone;
     return state;
@@ -93,11 +97,6 @@ export async function recordHeartbeat(studentId, videoId, { position, playing })
   if (justCompleted) {
     p.watchCompleted = true;
     p.completedAt = new Date();
-    const hasPublishedQuiz = await Quiz.exists({ video: videoId, status: 'published' });
-    if (!hasPublishedQuiz) {
-      p.passed = true;
-      p.passedAt = p.passedAt || new Date();
-    }
   }
   await p.save();
   if (justCompleted) {
@@ -184,17 +183,23 @@ export async function startAttempt(studentId, quizId) {
   await assertQuizOpen(quiz, studentId);
   if (quiz.kind === 'video' && quiz.questions.length !== config.videoQuizSize) throw new ApiError(409, 'Quiz is not ready');
   let attempt = await QuizAttempt.findOne({ quiz: quiz._id, student: studentId, status: 'in_progress' });
+  if (attempt && (attempt.quizVersion || 1) < (quiz.version || 1)) {
+    await attempt.deleteOne();
+    attempt = null;
+  }
   if (attempt && quiz.kind === 'weekly' && quiz.durationMin && Date.now() > attempt.startedAt.getTime() + (quiz.durationMin + 1) * 60000) {
     await gradeAttempt(quiz, attempt, []); // expired attempt is auto-submitted as-is
     attempt = null;
   }
   if (!attempt) {
     const submitted = await QuizAttempt.find({ quiz: quiz._id, student: studentId, status: 'submitted' }).sort({ attemptNo: -1 });
-    if (quiz.kind === 'video' && submitted[0]?.passed) throw new ApiError(409, 'You have already passed this quiz');
+    const latestPassedCurrentVersion = submitted.some((s) => s.passed && (!s.quizVersion || s.quizVersion >= (quiz.version || 1)));
+    if (quiz.kind === 'video' && latestPassedCurrentVersion) throw new ApiError(409, 'You have already passed this quiz');
     if (quiz.maxAttempts && submitted.length >= quiz.maxAttempts) throw new ApiError(403, 'No attempts left for this quiz');
     attempt = await QuizAttempt.create({
       quiz: quiz._id, kind: quiz.kind, student: studentId, course: quiz.course, video: quiz.video,
-      attemptNo: (submitted[0]?.attemptNo || 0) + 1, layout: buildLayout(quiz.questions, submitted[0], quiz.randomizeQuestions),
+      attemptNo: (submitted[0]?.attemptNo || 0) + 1, quizVersion: quiz.version || 1,
+      layout: buildLayout(quiz.questions, submitted[0], quiz.randomizeQuestions),
       totalQuestions: quiz.questions.length,
     });
   }
@@ -323,6 +328,9 @@ export async function submitAttempt(student, attemptId, answers) {
   if (attempt.status === 'submitted') throw new ApiError(409, 'This attempt was already submitted');
   const quiz = await Quiz.findById(attempt.quiz);
   if (!quiz || quiz.status !== 'published') throw new ApiError(404, 'Quiz not available');
+  if ((attempt.quizVersion || 1) < (quiz.version || 1)) {
+    throw new ApiError(409, 'This quiz was updated by your trainer. Please start a fresh attempt.');
+  }
   // AUDIT FIX: Re-verify enrollment, assignment targeting, and maxAttempts at submission time
   await assertStudentHasCourse(student._id, quiz.course);
   if (quiz.targetType === 'students' && !quiz.assignedStudents?.some((s) => String(s) === String(student._id))) {
@@ -344,7 +352,11 @@ export async function submitAttempt(student, attemptId, answers) {
     const p = await VideoProgress.findOne({ student: student._id, video: quiz.video });
     if (p) {
       p.bestScore = Math.max(p.bestScore, attempt.marks);
-      if (attempt.passed && !p.passed) { p.passed = true; p.passedAt = new Date(); }
+      if (attempt.passed) {
+        p.passed = true;
+        p.passedAt = p.passedAt || new Date();
+        p.passedQuizVersion = quiz.version || 1;
+      }
       await p.save();
     }
     if (attempt.passed) {

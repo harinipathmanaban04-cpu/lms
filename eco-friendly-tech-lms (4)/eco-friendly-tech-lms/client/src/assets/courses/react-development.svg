@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 480" fill="none">
+  <defs>
+    <linearGradient id="bg-rc" x1="0" y1="0" x2="800" y2="480" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#EAF3EE"/>
+      <stop offset="100%" stop-color="#DCEBE3"/>
+    </linearGradient>
+    <linearGradient id="card-rc" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.98"/>
+      <stop offset="100%" stop-color="#F5F8F4" stop-opacity="0.96"/>
+    </linearGradient>
+    <filter id="sh-rc" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="14" stdDeviation="18" flood-color="#0B2219" flood-opacity="0.14"/>
+    </filter>
+  </defs>
+  <rect width="800" height="480" fill="url(#bg-rc)"/>
+  <circle cx="720" cy="68" r="140" fill="#2EB86A" fill-opacity="0.09"/>
+  <circle cx="80" cy="430" r="130" fill="#2EB86A" fill-opacity="0.07"/>
+  
+    <g filter="url(#sh-rc)">
+      <rect x="88" y="68" width="624" height="344" rx="22" fill="#FFFFFF" stroke="#D4E2DA" stroke-width="2"/>
+      <circle cx="242" cy="240" r="20" fill="#2EB86A"/>
+      <ellipse cx="242" cy="240" rx="92" ry="34" stroke="#112A22" stroke-width="4" transform="rotate(30 242 240)"/>
+      <ellipse cx="242" cy="240" rx="92" ry="34" stroke="#2EB86A" stroke-width="4" transform="rotate(-30 242 240)"/>
+      <ellipse cx="242" cy="240" rx="92" ry="34" stroke="#112A22" stroke-width="4" transform="rotate(90 242 240)"/>
+      <rect x="382" y="100" width="298" height="82" rx="14" fill="#FAF8F2" stroke="#DEE8E1"/>
+      <rect x="404" y="124" width="112" height="10" rx="5" fill="#112A22"/>
+      <rect x="404" y="146" width="184" height="8" rx="4" fill="#6F8C7E"/>
+      <rect x="616" y="124" width="44" height="34" rx="8" fill="#2EB86A"/>
+      <rect x="382" y="198" width="298" height="82" rx="14" fill="#ECF8F0" stroke="#BDE4CC"/>
+      <rect x="404" y="222" width="128" height="10" rx="5" fill="#112A22"/>
+      <rect x="404" y="244" width="166" height="8" rx="4" fill="#239A56"/>
+      <rect x="616" y="222" width="44" height="34" rx="8" fill="#112A22"/>
+      <rect x="382" y="296" width="298" height="82" rx="14" fill="#112A22"/>
+      <rect x="404" y="320" width="140" height="10" rx="5" fill="#2EB86A"/>
+      <rect x="404" y="342" width="212" height="8" rx="4" fill="#A6C8B8"/>
+    </g>
+  
+</svg>

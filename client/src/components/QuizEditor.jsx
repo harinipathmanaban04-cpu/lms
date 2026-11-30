@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Plus, Trash2, CheckCircle2, Circle, CheckSquare, Square, ChevronUp, ChevronDown } from 'lucide-react';
 import { cx } from './ui.jsx';
 
@@ -48,6 +49,7 @@ export const cleanQuestions = (qs, includeMeta = false) =>
   qs.map((q) => {
     const type = q.type || 'single';
     const base = {
+      type: type === 'boolean' ? 'boolean' : 'single',
       text: (q.text || '').trim(),
       options: type === 'text' ? [] : (q.options || []).map((o) => String(o).trim()),
       correctIndex: q.correctIndex ?? 0,
@@ -264,11 +266,11 @@ export function QuestionsEditor({ questions, onChange, readOnly, fixedCount, fle
           <button type="button" className="btn-soft flex-1" onClick={() => onChange([...questions, blankQuestion('single')])}>
             <Plus className="h-4 w-4" />Add MCQ Question
           </button>
+          <button type="button" className="btn-ghost" onClick={() => onChange([...questions, blankQuestion('boolean')])}>
+            <Plus className="h-4 w-4" />Add True / False
+          </button>
           {flexible && (
             <>
-              <button type="button" className="btn-ghost" onClick={() => onChange([...questions, blankQuestion('boolean')])}>
-                <Plus className="h-4 w-4" />True / False
-              </button>
               <button type="button" className="btn-ghost" onClick={() => onChange([...questions, blankQuestion('multiple')])}>
                 <Plus className="h-4 w-4" />Multiple Choice
               </button>
@@ -283,59 +285,90 @@ export function QuestionsEditor({ questions, onChange, readOnly, fixedCount, fle
   );
 }
 
-/** Student-style preview (answers highlighted for the trainer). */
-export function QuizPreview({ questions }) {
+/** Student-style preview (answers highlighted for the trainer) with Previous/Next navigation & summary. */
+export function QuizPreview({ questions, title = '', passingScore = 4 }) {
+  const [idx, setIdx] = useState(0);
+  if (!questions?.length) return null;
+  const safeIdx = Math.min(idx, questions.length - 1);
+  const q = questions[safeIdx];
+  const qType = q.type || 'single';
+
   return (
     <div className="space-y-4">
-      {questions.map((q, i) => {
-        const qType = q.type || 'single';
-        return (
-          <div key={i} className="rounded-2xl border border-[#DFECEB] bg-white p-4 shadow-xs">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="font-semibold text-[#142B38]">
-                <span className="text-[#078F91] mr-1.5">Q{i + 1}.</span>
-                {q.text}
-              </p>
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#667984]">
-                <span className="rounded-full bg-[#E9F7F6] px-2 py-0.5 text-[#078F91]">{TYPE_LABEL[qType] || 'MCQ'}</span>
-                {q.marks != null && <span className="rounded-full bg-[#F1FAF9] px-2 py-0.5 border border-[#DFECEB]">{q.marks}m</span>}
-                {q.difficulty && <span className="rounded-full bg-[#F1FAF9] px-2 py-0.5 border border-[#DFECEB] capitalize">{q.difficulty}</span>}
-              </div>
-            </div>
-            {qType === 'text' ? (
-              <div className="mt-3 rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2.5 text-sm text-emerald-800 font-medium">
-                Expected Answer: {q.correctText}
-              </div>
-            ) : (
-              <div className="grid sm:grid-cols-2 gap-2 mt-3">
-                {q.options.map((o, j) => {
-                  const ok = qType === 'multiple' ? (q.correctIndices || []).includes(j) : j === q.correctIndex;
-                  return (
-                    <div
-                      key={j}
-                      className={cx(
-                        'rounded-xl border px-3.5 py-2.5 text-sm flex gap-2.5',
-                        ok ? 'border-emerald-300 bg-emerald-50 text-emerald-800 font-medium' : 'border-[#DFECEB] text-[#142B38]'
-                      )}
-                    >
-                      <b className="text-[#667984]">{'ABCDEFGH'[j]}</b>
-                      {o}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-            {q.explanation && (
-              <p className="text-xs text-[#667984] mt-2.5 bg-[#F1FAF9] border border-[#DFECEB] rounded-lg px-3 py-2">
-                <b className="text-[#142B38]">Explanation:</b> {q.explanation}
-              </p>
-            )}
+      <div className="rounded-xl bg-[#F1FAF9] border border-[#DFECEB] px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-[#142B38]">
+        <div>
+          {title && <span className="font-bold mr-2">{title}</span>}
+          <span className="text-[#667984]">
+            {questions.length} Questions · {questions.length} Marks · Passing Score: <b>{passingScore}/{questions.length}</b>
+          </span>
+        </div>
+        <span className="font-bold text-[#078F91]">Question {safeIdx + 1}/{questions.length}</span>
+      </div>
+
+      <div className="flex gap-1.5">
+        {questions.map((_, i) => (
+          <button
+            key={i}
+            type="button"
+            onClick={() => setIdx(i)}
+            className={cx('h-2 flex-1 rounded-full transition cursor-pointer', i === safeIdx ? 'bg-[#078F91]' : 'bg-[#DFECEB] hover:bg-[#078F91]/40')}
+            aria-label={`Preview question ${i + 1}`}
+          />
+        ))}
+      </div>
+
+      <div className="rounded-2xl border border-[#DFECEB] bg-white p-4 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="font-semibold text-[#142B38]">
+            <span className="text-[#078F91] mr-1.5">Q{safeIdx + 1}.</span>
+            {q.text}
+          </p>
+          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#667984]">
+            <span className="rounded-full bg-[#E9F7F6] px-2 py-0.5 text-[#078F91]">{TYPE_LABEL[qType] || 'MCQ'}</span>
+            <span className="rounded-full bg-[#F1FAF9] px-2 py-0.5 border border-[#DFECEB]">{q.marks ?? 1}m</span>
           </div>
-        );
-      })}
-      <p className="text-xs text-[#667984] text-center">
-        Students see options in a different random order on every attempt and never see the answers before submitting.
-      </p>
+        </div>
+        {qType === 'text' ? (
+          <div className="mt-3 rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2.5 text-sm text-emerald-800 font-medium">
+            Expected Answer: {q.correctText}
+          </div>
+        ) : (
+          <div className="grid sm:grid-cols-2 gap-2 mt-3">
+            {q.options.map((o, j) => {
+              const ok = qType === 'multiple' ? (q.correctIndices || []).includes(j) : j === q.correctIndex;
+              return (
+                <div
+                  key={j}
+                  className={cx(
+                    'rounded-xl border px-3.5 py-2.5 text-sm flex gap-2.5',
+                    ok ? 'border-emerald-300 bg-emerald-50 text-emerald-800 font-medium' : 'border-[#DFECEB] text-[#142B38]'
+                  )}
+                >
+                  <b className="text-[#667984]">{'ABCDEFGH'[j]}</b>
+                  {o}
+                </div>
+              );
+            })}
+          </div>
+        )}
+        {q.explanation && (
+          <p className="text-xs text-[#667984] mt-2.5 bg-[#F1FAF9] border border-[#DFECEB] rounded-lg px-3 py-2">
+            <b className="text-[#142B38]">Explanation:</b> {q.explanation}
+          </p>
+        )}
+      </div>
+
+      <div className="flex items-center justify-between gap-2">
+        <button type="button" className="btn-ghost btn-sm" disabled={safeIdx === 0} onClick={() => setIdx((i) => Math.max(0, i - 1))}>
+          Previous
+        </button>
+        <p className="text-xs text-[#667984] text-center">
+          Students see options in a random order and never see answers before submitting.
+        </p>
+        <button type="button" className="btn-soft btn-sm" disabled={safeIdx >= questions.length - 1} onClick={() => setIdx((i) => Math.min(questions.length - 1, i + 1))}>
+          Next
+        </button>
+      </div>
     </div>
   );
 }
