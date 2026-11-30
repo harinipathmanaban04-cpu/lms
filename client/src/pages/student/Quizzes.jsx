@@ -144,7 +144,25 @@ function WeeklyRunner({ quizId, onClose }) {
     setBusy(true);
     try {
       const r = await api.post(`/student/attempts/${attempt.attemptId}/submit`, {
-        answers: attempt.questions.map((q) => ({ questionId: q._id, selectedPosition: answers[q._id] ?? null })),
+        answers: attempt.questions.map((q) => {
+          if (q.type === 'text') {
+            return {
+              questionId: q._id,
+              selectedPosition: null,
+              selectedPositions: [],
+              selectedText: typeof answers[q._id] === 'string' ? answers[q._id] : '',
+            };
+          }
+          if (q.type === 'multiple') {
+            return {
+              questionId: q._id,
+              selectedPosition: null,
+              selectedPositions: Array.isArray(answers[q._id]) ? answers[q._id] : [],
+              selectedText: '',
+            };
+          }
+          return { questionId: q._id, selectedPosition: answers[q._id] ?? null, selectedPositions: [], selectedText: '' };
+        }),
       });
       setResult(r.result);
     } catch (e) {
@@ -209,23 +227,52 @@ function WeeklyRunner({ quizId, onClose }) {
         <PageLoader />
       ) : (
         <ol className="space-y-5">
-          {attempt.questions.map((q, i) => (
-            <li key={q._id}>
-              <p className="font-semibold text-[#142C3A]">{i + 1}. {q.text}</p>
-              <div className="grid sm:grid-cols-2 gap-2 mt-2.5">
-                {q.options.map((o, j) => (
-                  <button
-                    key={j}
-                    onClick={() => setAnswers((a) => ({ ...a, [q._id]: j }))}
-                    className={cx('flex gap-2.5 text-left rounded-xl border-2 px-3.5 py-2.5 text-sm transition', answers[q._id] === j ? 'border-[#078F91] bg-[#078F91]/10 font-bold text-[#078F91]' : 'border-[#DFECEB] hover:border-[#078F91]/50 bg-[#F1FAF9] text-[#142C3A]')}
-                  >
-                    <b className={answers[q._id] === j ? 'text-[#078F91]' : 'text-[#647681]'}>{'ABCD'[j]}</b>
-                    <span>{o}</span>
-                  </button>
-                ))}
-              </div>
-            </li>
-          ))}
+          {attempt.questions.map((q, i) => {
+            const isMulti = q.type === 'multiple';
+            const selArr = Array.isArray(answers[q._id]) ? answers[q._id] : [];
+            const toggleMulti = (j) => {
+              setAnswers((a) => {
+                const cur = Array.isArray(a[q._id]) ? a[q._id] : [];
+                return { ...a, [q._id]: cur.includes(j) ? cur.filter((x) => x !== j) : [...cur, j] };
+              });
+            };
+            return (
+              <li key={q._id}>
+                <p className="font-semibold text-[#142C3A]">
+                  {i + 1}. {q.text}
+                  {isMulti && <span className="ml-2 text-[11px] font-semibold text-[#078F91]">(Select all that apply)</span>}
+                </p>
+                {q.type === 'text' ? (
+                  <input
+                    className="input mt-2.5"
+                    value={typeof answers[q._id] === 'string' ? answers[q._id] : ''}
+                    onChange={(e) => setAnswers((a) => ({ ...a, [q._id]: e.target.value }))}
+                    placeholder="Type your short answer…"
+                  />
+                ) : (
+                  <div className="grid sm:grid-cols-2 gap-2 mt-2.5">
+                    {q.options.map((o, j) => {
+                      const active = isMulti ? selArr.includes(j) : answers[q._id] === j;
+                      return (
+                        <button
+                          type="button"
+                          key={j}
+                          onClick={() => (isMulti ? toggleMulti(j) : setAnswers((a) => ({ ...a, [q._id]: j })))}
+                          className={cx(
+                            'flex gap-2.5 text-left rounded-xl border-2 px-3.5 py-2.5 text-sm transition cursor-pointer',
+                            active ? 'border-[#078F91] bg-[#078F91]/10 font-bold text-[#078F91]' : 'border-[#DFECEB] hover:border-[#078F91]/50 bg-[#F1FAF9] text-[#142C3A]'
+                          )}
+                        >
+                          <b className={active ? 'text-[#078F91]' : 'text-[#647681]'}>{'ABCDEFGH'[j]}</b>
+                          <span>{o}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </li>
+            );
+          })}
         </ol>
       )}
     </Modal>

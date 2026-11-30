@@ -1,5 +1,6 @@
 import {
   cleanTranscriptText,
+  generateQuizFromTranscript,
   prepareWeeklyMaterial,
   generateWeeklyQuizOptimized,
   generateQuizFromMaterial,
@@ -43,6 +44,24 @@ HTML forms the backbone of any web page.
       // Duplicate consecutive line removed
       const occurrences = cleaned.split('Welcome to the course on web development.').length - 1;
       expect(occurrences).toBe(1);
+    });
+
+    describe('video quiz transcript fallback', () => {
+      test('rejects unreadable or short transcripts before any Gemini request', async () => {
+        let calls = 0;
+        __setFetch(async () => {
+          calls++;
+          return new Response('{}', { status: 200 });
+        });
+
+        await expect(generateQuizFromTranscript({
+          transcript: 'WEBVTT\n\n1\n00:00:01.000 --> 00:00:02.000\n[music]',
+          title: 'Lesson',
+          chapter: 'Chapter 1',
+          count: 5,
+        })).rejects.toThrow(/transcript is insufficient.*80 characters of readable/i);
+        expect(calls).toBe(0);
+      });
     });
 
     test('handles empty or non-string inputs safely', () => {

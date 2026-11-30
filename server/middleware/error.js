@@ -22,5 +22,6 @@ export function errorHandler(err, _req, res, _next) {
   if (err?.name === 'ValidationError') return res.status(400).json({ message: err.message });
   const status = err.status || 500;
   if (status >= 500 && process.env.NODE_ENV !== 'test') console.error(err);
-  res.status(status).json({ message: status >= 500 ? 'Something went wrong on the server' : err.message, code: err.code });
+  const exposeMessage = err instanceof ApiError || status < 500;
+  res.status(status).json({ message: exposeMessage ? err.message : 'Something went wrong on the server', code: err.code });
 }

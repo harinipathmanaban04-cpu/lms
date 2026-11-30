@@ -35,7 +35,10 @@ async function handle(res, silent) {
   const type = res.headers.get('content-type') || '';
   const data = type.includes('json') ? await res.json().catch(() => ({})) : null;
   if (!res.ok) {
-    const err = new ApiError(data?.message || `Request failed (${res.status})`, res.status, data?.code, data);
+    const fallbackMsg = res.status >= 500
+      ? `Cannot reach the backend server (${res.status}). Ensure the backend server is running and try again.`
+      : `Request failed (${res.status})`;
+    const err = new ApiError(data?.message || fallbackMsg, res.status, data?.code, data);
     if (!silent && (res.status === 401 || data?.code === 'ACCOUNT_INACTIVE' || data?.code === 'SESSION_INVALID')) {
       session.clear();
       onAuthLost(err);

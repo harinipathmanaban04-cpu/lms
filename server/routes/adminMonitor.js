@@ -11,9 +11,15 @@ import { logActivity } from '../services/activity.js';
 import { onlineIds } from '../sockets/index.js';
 import { liveStatus } from './live.js';
 import { attemptResult } from '../services/learning.js';
+import { verifyGeminiHealth } from '../services/gemini.js';
 
 const router = Router();
 router.use(authenticate, requireRole('admin'));
+
+router.get('/gemini-health', asyncHandler(async (req, res) => {
+  const health = await verifyGeminiHealth({ probeGenerate: req.query.probe === '1' });
+  res.status(health.ok ? 200 : 503).json(health);
+}));
 
 const dateRange = (q, field) => (q.from || q.to ? { [field]: { ...(q.from ? { $gte: new Date(q.from) } : {}), ...(q.to ? { $lte: new Date(new Date(q.to).getTime() + 86399999) } : {}) } } : {});
 

@@ -15,13 +15,14 @@ export const config = {
   port: num(process.env.PORT, 5000),
   clientUrl: process.env.CLIENT_URL || process.env.FRONTEND_URL || 'http://localhost:5173',
   mongoUri: process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/lms',
+  mongoStandardUri: (process.env.MONGODB_STANDARD_URI || '').trim(),
   jwtSecret: process.env.JWT_SECRET || (isTest ? 'test-secret-test-secret-test-secret' : ''),
   jwtExpires: process.env.JWT_EXPIRES_IN || '12h',
   mediaTokenExpires: process.env.MEDIA_TOKEN_EXPIRES_IN || '6h',
   gemini: {
     apiKey: process.env.GEMINI_API_KEY || '',
-    model: process.env.GEMINI_MODEL || 'gemini-3.1-flash-lite',
-    fallbackModels: (process.env.GEMINI_FALLBACK_MODELS || 'gemini-3.1-flash-lite-preview,gemini-3.8-flash,gemini-flash-latest').split(',').map((s) => s.trim()).filter(Boolean),
+    model: (process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim(),
+    fallbackModels: (process.env.GEMINI_FALLBACK_MODELS || 'gemini-2.0-flash,gemini-flash-latest').split(',').map((s) => s.trim()).filter(Boolean),
   },
   cloudinary: {
     name: process.env.CLOUDINARY_CLOUD_NAME || '',

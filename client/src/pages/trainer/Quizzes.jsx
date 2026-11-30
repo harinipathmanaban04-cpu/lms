@@ -119,7 +119,7 @@ function WeeklyEditor({ initial, courses, onClose, onSaved }) {
     displayResultsImmediate: f.displayResultsImmediate,
     availableFrom: f.availableFrom ? new Date(f.availableFrom).toISOString() : null,
     availableTo: f.availableTo ? new Date(f.availableTo).toISOString() : null,
-    questions: cleanQuestions(qs),
+    questions: cleanQuestions(qs, true),
   });
 
   const check = () => {
@@ -301,7 +301,7 @@ function WeeklyEditor({ initial, courses, onClose, onSaved }) {
           </div>
         </div>
       )}
-      {tab === 'questions' && (qs.length ? <QuestionsEditor questions={qs} onChange={setQs} readOnly={published} /> : <EmptyState compact title="No questions yet" text="Write them manually or generate them with Gemini." action={<button className="btn-soft" onClick={() => setQs([blankQuestion()])}><Plus className="h-4 w-4" />Add first question</button>} />)}
+      {tab === 'questions' && (qs.length ? <QuestionsEditor questions={qs} onChange={setQs} readOnly={published} flexible /> : <EmptyState compact title="No questions yet" text="Write them manually or generate them with Gemini." action={<button className="btn-soft" onClick={() => setQs([blankQuestion()])}><Plus className="h-4 w-4" />Add first question</button>} />)}
       {tab === 'gemini' && (
         <div className="space-y-4 max-w-2xl">
           <p className="text-sm text-slate-600">

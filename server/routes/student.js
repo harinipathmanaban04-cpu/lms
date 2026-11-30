@@ -130,8 +130,15 @@ router.post('/quizzes/:id/start', asyncHandler(async (req, res) => {
   res.json(await startAttempt(req.user._id, mustId(req.params.id)));
 }));
 
-router.post('/attempts/:id/submit', validate(z.object({ answers: z.array(z.object({ questionId: z.string(), selectedPosition: z.number().int().min(0).max(3).nullable() })).max(100) })), asyncHandler(async (req, res) => {
-  res.json(await submitAttempt(req.user, mustId(req.params.id), req.body.answers.filter((a) => a.selectedPosition !== null)));
+router.post('/attempts/:id/submit', validate(z.object({
+  answers: z.array(z.object({
+    questionId: z.string(),
+    selectedPosition: z.number().int().min(0).max(7).nullable().optional().default(null),
+    selectedPositions: z.array(z.number().int().min(0).max(7)).optional().default([]),
+    selectedText: z.string().max(1000).optional().default(''),
+  })).max(100),
+})), asyncHandler(async (req, res) => {
+  res.json(await submitAttempt(req.user, mustId(req.params.id), req.body.answers.filter((a) => a.selectedPosition !== null || (a.selectedPositions && a.selectedPositions.length > 0) || (a.selectedText && a.selectedText.trim().length > 0))));
 }));
 
 router.get('/attempts/:id', asyncHandler(async (req, res) => {

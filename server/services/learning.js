@@ -20,21 +20,24 @@ export async function studentCourseState(studentId, courseId) {
   const videos = await publishedSequence(courseId);
   const progress = await VideoProgress.find({ student: studentId, course: courseId }).lean();
   const byVideo = new Map(progress.map((p) => [String(p.video), p]));
-  const quizzes = await Quiz.find({ video: { $in: videos.map((v) => v._id) } }).select('video status').lean();
+  const quizzes = await Quiz.find({ video: { $in: videos.map((v) => v._id) } }).select('video status questions').lean();
   const quizByVideo = new Map(quizzes.map((q) => [String(q.video), q]));
   let prevPassed = true;
   const items = videos.map((v) => {
     const p = byVideo.get(String(v._id));
+    const q = quizByVideo.get(String(v._id));
+    const hasQuiz = q?.status === 'published' && (q.questions?.length || 0) === config.videoQuizSize;
     const locked = !prevPassed;
+    const lessonDone = hasQuiz ? Boolean(p?.passed) : Boolean(p?.watchCompleted);
     const state = {
       _id: v._id, course: v.course, chapterTitle: v.chapterTitle, title: v.title, description: v.description, sequence: v.sequence,
       durationSec: v.durationSec, locked,
-      watchCompleted: Boolean(p?.watchCompleted), passed: Boolean(p?.passed), bestScore: p?.bestScore || 0,
+      watchCompleted: Boolean(p?.watchCompleted), passed: lessonDone, bestScore: p?.bestScore || 0,
       lastPosition: locked ? 0 : p?.lastPosition || 0, maxPosition: locked ? 0 : p?.maxPosition || 0,
       watchedPct: p ? pct(Math.min(p.maxPosition, v.durationSec), v.durationSec) : 0,
-      hasQuiz: quizByVideo.get(String(v._id))?.status === 'published',
+      hasQuiz,
     };
-    prevPassed = Boolean(p?.passed);
+    prevPassed = lessonDone;
     return state;
   });
   const chapters = [];
@@ -90,6 +93,11 @@ export async function recordHeartbeat(studentId, videoId, { position, playing })
   if (justCompleted) {
     p.watchCompleted = true;
     p.completedAt = new Date();
+    const hasPublishedQuiz = await Quiz.exists({ video: videoId, status: 'published' });
+    if (!hasPublishedQuiz) {
+      p.passed = true;
+      p.passedAt = p.passedAt || new Date();
+    }
   }
   await p.save();
   if (justCompleted) {
@@ -122,16 +130,18 @@ const shuffle = (arr) => {
 function buildLayout(questions, previous, randomizeQuestions = false) {
   const prevPos = new Map((previous?.layout || []).map((l) => [String(l.question), l]));
   const items = questions.map((q) => {
-    let order;
+    if (q.type === 'text') return { question: q._id, optionOrder: [] };
+    const indices = Array.from({ length: q.options.length }, (_, idx) => idx);
+    if (q.type === 'boolean') return { question: q._id, optionOrder: indices };
+    let order = indices;
     const prev = prevPos.get(String(q._id));
     const prevCorrectPos = prev ? prev.optionOrder.indexOf(q.correctIndex) : -1;
     for (let tries = 0; tries < 10; tries++) {
-      order = shuffle([0, 1, 2, 3]);
+      order = shuffle(indices);
       if (order.indexOf(q.correctIndex) !== prevCorrectPos) break;
     }
     return { question: q._id, optionOrder: order };
   });
-  // AUDIT FIX: Respect quiz.randomizeQuestions when building attempt layout
   return randomizeQuestions ? shuffle(items) : items;
 }
 
@@ -139,7 +149,15 @@ function buildLayout(questions, previous, randomizeQuestions = false) {
 function publicQuestions(quiz, attempt) {
   return attempt.layout.map((l) => {
     const q = quiz.questions.id(l.question);
-    return { _id: q._id, text: q.text, options: l.optionOrder.map((i) => q.options[i]) };
+    return {
+      _id: q._id,
+      type: q.type || 'single',
+      text: q.text,
+      options: l.optionOrder.map((i) => q.options[i]),
+      marks: q.marks ?? 1,
+      negativeMarks: q.negativeMarks ?? 0,
+      difficulty: q.difficulty || 'medium',
+    };
   });
 }
 
@@ -188,25 +206,59 @@ export async function startAttempt(studentId, quizId) {
 }
 
 async function gradeAttempt(quiz, attempt, answers) {
-  const given = new Map(answers.map((a) => [String(a.questionId), a.selectedPosition]));
+  const given = new Map(answers.map((a) => [String(a.questionId), a]));
   let correct = 0;
   let attempted = 0;
+  let rawScore = 0;
+  let rawTotal = 0;
   const graded = [];
   for (const l of attempt.layout) {
     const q = quiz.questions.id(l.question);
-    // AUDIT FIX: Guard against missing questions in layout
     if (!q) continue;
-    const pos = given.get(String(q._id));
-    const answered = Number.isInteger(pos) && pos >= 0 && pos <= 3;
-    const selected = answered ? l.optionOrder[pos] : null;
-    const ok = answered && selected === q.correctIndex;
+    const ans = given.get(String(q._id));
+    const qMarks = Number(q.marks) > 0 ? Number(q.marks) : 1;
+    const qNeg = Number(q.negativeMarks) > 0 ? Number(q.negativeMarks) : 0;
+    rawTotal += qMarks;
+    const maxPos = l.optionOrder.length - 1;
+    let ok = false;
+    let answered = false;
+    let selected = null;
+    let selectedIndices = [];
+    let selectedText = '';
+
+    if (q.type === 'text') {
+      selectedText = String(ans?.selectedText || '').trim();
+      answered = selectedText.length > 0;
+      const expectedText = String(q.correctText || '').trim().toLowerCase();
+      ok = answered && expectedText.length > 0 && selectedText.toLowerCase() === expectedText;
+    } else if (q.type === 'multiple') {
+      const positions = Array.isArray(ans?.selectedPositions)
+        ? [...new Set(ans.selectedPositions.filter((p) => Number.isInteger(p) && p >= 0 && p <= maxPos))]
+        : [];
+      answered = positions.length > 0;
+      selectedIndices = positions.map((p) => l.optionOrder[p]).sort((a, b) => a - b);
+      const expected = [...new Set(q.correctIndices || [])].sort((a, b) => a - b);
+      ok = answered && selectedIndices.length === expected.length && selectedIndices.every((v, idx) => v === expected[idx]);
+    } else {
+      const pos = ans?.selectedPosition;
+      answered = Number.isInteger(pos) && pos >= 0 && pos <= maxPos;
+      selected = answered ? l.optionOrder[pos] : null;
+      ok = answered && selected === q.correctIndex;
+    }
+
     if (answered) attempted += 1;
-    if (ok) correct += 1;
-    graded.push({ question: q._id, selected, correct: ok });
+    if (ok) {
+      correct += 1;
+      rawScore += qMarks;
+    } else if (answered && qNeg > 0) {
+      rawScore -= qNeg;
+    }
+    graded.push({ question: q._id, selected, selectedIndices, selectedText, correct: ok });
   }
   const total = graded.length;
+  const clampedRaw = Math.max(0, rawScore);
   const maxMarks = quiz.kind === 'video' ? total : quiz.maxMarks;
-  const marks = quiz.kind === 'video' ? correct : (total ? round((correct / total) * quiz.maxMarks, 2) : 0);
+  const marks = quiz.kind === 'video' ? correct : (rawTotal > 0 ? round((clampedRaw / rawTotal) * quiz.maxMarks, 2) : 0);
   const passed = quiz.kind === 'video' ? correct >= config.passMarkVideoQuiz : marks >= quiz.passMarks;
   const percentage = pct(marks, maxMarks);
   const submittedAt = new Date();
@@ -249,10 +301,16 @@ export function attemptResult(quiz, attempt) {
       if (!q) return null;
       const a = attempt.answers.find((x) => String(x.question) === String(q._id));
       return {
-        questionId: q._id, text: q.text,
+        questionId: q._id,
+        type: q.type || 'single',
+        text: q.text,
         options: l.optionOrder.map((i) => q.options[i]),
         selectedPosition: a?.selected == null ? null : l.optionOrder.indexOf(a.selected),
+        selectedPositions: Array.isArray(a?.selectedIndices) ? a.selectedIndices.map((i) => l.optionOrder.indexOf(i)).filter((i) => i >= 0) : [],
+        selectedText: a?.selectedText || '',
         correctPosition: l.optionOrder.indexOf(q.correctIndex),
+        correctPositions: Array.isArray(q.correctIndices) ? q.correctIndices.map((i) => l.optionOrder.indexOf(i)).filter((i) => i >= 0) : [],
+        correctText: q.correctText || '',
         isCorrect: Boolean(a?.correct), explanation: q.explanation,
       };
     }).filter(Boolean),

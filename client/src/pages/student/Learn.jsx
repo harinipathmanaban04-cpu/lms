@@ -227,7 +227,7 @@ export default function Learn() {
             <PageLoader />
           ) : (
             <div className="max-w-5xl mx-auto animate-fadeUp space-y-6" key={d.video._id}>
-              <LessonPlayer video={d.video} progress={d.progress} onWatched={() => { setWatched(true); setQuiz(true); course.refresh(); }} />
+              <LessonPlayer video={d.video} progress={d.progress} onWatched={() => { setWatched(true); if (d.quiz) setQuiz(true); course.refresh(); info.refresh(); }} />
               <div className="mt-5 flex flex-wrap items-start justify-between gap-4">
                 <div className="min-w-0">
                   <p className="text-xs font-bold uppercase tracking-wider text-[#078F91]">{d.video.chapterTitle}</p>
@@ -254,7 +254,9 @@ export default function Learn() {
                     {passed ? (
                       <StatusBadge status="completed" label="Completed – quiz passed" />
                     ) : done ? (
-                      <Badge tone="amber"><Clock className="h-3 w-3" />Watched – pass the quiz (4/5) to unlock the next video</Badge>
+                      d.quiz
+                        ? <Badge tone="amber"><Clock className="h-3 w-3" />Watched – pass the quiz (4/5) to unlock the next video</Badge>
+                        : <StatusBadge status="completed" label="Watched" />
                     ) : (
                       <Badge tone="brand">Watch the full video to unlock the quiz</Badge>
                     )}

@@ -1,28 +1,64 @@
 import { Router } from 'express';
+import crypto from 'crypto';
 import { z } from 'zod';
 import { Course, courseQueryForTrainer } from '../models/Course.js';
 import { Quiz, QuizAttempt, Video } from '../models/Learning.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
 import { asyncHandler, validate, ApiError, mustId, uniqIds } from '../utils/http.js';
-import { assertTrainerOwnsCourse, studentIdsOfCourse } from '../services/access.js';
-import { generateQuizFromMaterial, prepareWeeklyMaterial } from '../services/gemini.js';
+import { assertTrainerOwnsCourse, assertTrainerCanUploadToCourse, studentIdsOfCourse } from '../services/access.js';
+import { generateQuizFromMaterial, generateFlexibleQuizFromVideos, prepareWeeklyMaterial, geminiMimeFor } from '../services/gemini.js';
+import { localCopy } from '../services/storage.js';
 import { notifyUsers } from '../services/notify.js';
 import { logActivity } from '../services/activity.js';
-import { emitToUsers } from '../services/realtime.js';
+import { emitToUser, emitToUsers } from '../services/realtime.js';
 import { questionSchema, publishVideoQuiz, unpublishVideoQuiz } from './videos.js';
 
 const router = Router();
 router.use(authenticate, requireRole('trainer'));
+const inFlightGenerations = new Set();
+
+const flexibleQuestionSchema = z.object({
+  type: z.enum(['single', 'multiple', 'boolean', 'text']).optional().default('single'),
+  text: z.string().trim().min(3, 'Question text is too short').max(1000),
+  options: z.array(z.string().trim().min(1, 'Options cannot be empty').max(500)).max(8).optional().default([]),
+  correctIndex: z.number().int().min(0).max(7).optional().default(0),
+  correctIndices: z.array(z.number().int().min(0).max(7)).optional().default([]),
+  correctText: z.string().trim().max(500).optional().default(''),
+  marks: z.coerce.number().min(0.5).max(100).optional().default(1),
+  negativeMarks: z.coerce.number().min(0).max(100).optional().default(0),
+  difficulty: z.enum(['easy', 'medium', 'hard']).optional().default('medium'),
+  explanation: z.string().trim().max(1500).optional().default(''),
+}).superRefine((q, ctx) => {
+  if (q.type === 'text') {
+    if (!q.correctText || !q.correctText.trim()) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Provide the expected answer for short-answer questions' });
+    }
+    return;
+  }
+  if (!q.options || q.options.length < 2) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Each question needs at least 2 options' });
+    return;
+  }
+  if (new Set(q.options.map((o) => o.toLowerCase())).size !== q.options.length) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Answer options must be different from each other' });
+  }
+  if (q.type === 'multiple') {
+    const valid = (q.correctIndices || []).filter((i) => i >= 0 && i < q.options.length);
+    if (!valid.length) ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Select at least one correct option for multiple-answer questions' });
+  } else if (q.correctIndex < 0 || q.correctIndex >= q.options.length) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Select a valid correct option' });
+  }
+});
 
 const dateOpt = z.coerce.date().nullable().optional();
 const weeklyBody = z.object({
   courseId: z.string(),
+  videoId: z.string().nullable().optional(),
   title: z.string().trim().min(2, 'Quiz title is required').max(200),
   description: z.string().max(5000).optional().default(''),
   chapterTitle: z.string().max(200).optional().default(''),
   week: z.coerce.number().int().min(1).max(60).optional().default(1),
-  // AUDIT FIX: Validate weekly quiz questions using questionSchema instead of z.any()
-  questions: z.array(questionSchema).max(100).default([]),
+  questions: z.array(flexibleQuestionSchema).max(100).default([]),
   durationMin: z.coerce.number().int().min(1).max(600),
   maxMarks: z.coerce.number().positive().max(1000),
   passMarks: z.coerce.number().min(0),
@@ -33,14 +69,19 @@ const weeklyBody = z.object({
   displayResultsImmediate: z.boolean().optional().default(true),
   availableFrom: dateOpt,
   availableTo: dateOpt,
-  source: z.enum(['manual', 'gemini-text']).optional().default('manual'),
+  source: z.enum(['manual', 'gemini-text', 'video', 'transcript']).optional().default('manual'),
 }).refine((d) => d.passMarks <= d.maxMarks, { path: ['passMarks'], message: 'Pass marks cannot exceed maximum marks' })
   .refine((d) => !d.availableFrom || !d.availableTo || d.availableTo > d.availableFrom, { path: ['availableTo'], message: 'Closing date must be after the opening date' });
 
 async function ownQuiz(req) {
   const q = await Quiz.findById(mustId(req.params.id));
   if (!q) throw new ApiError(404, 'Quiz not found');
-  await assertTrainerOwnsCourse(req.user._id, q.course);
+  const isOwnSpecialVideoQuiz = req.user.canUploadWithoutTeam === true
+    && q.kind === 'video'
+    && q.video
+    && String(q.trainer) === String(req.user._id)
+    && await Video.exists({ _id: q.video, trainer: req.user._id });
+  if (!isOwnSpecialVideoQuiz) await assertTrainerOwnsCourse(req.user._id, q.course);
   return q;
 }
 
@@ -68,15 +109,26 @@ router.get('/:id', asyncHandler(async (req, res) => {
   res.json({ quiz: await q.populate([{ path: 'video', select: 'title chapterTitle quizStatus quizSource quizError' }, { path: 'course', select: 'title' }]) });
 }));
 
+async function resolveAssociatedVideo(videoId, courseId, excludeQuizId = null) {
+  if (!videoId) return null;
+  const vid = mustId(videoId, 'video');
+  const video = await Video.findOne({ _id: vid, course: courseId }).select('_id title chapterTitle');
+  if (!video) throw new ApiError(404, 'Selected lesson video was not found in this course');
+  const conflict = await Quiz.findOne({ video: vid, ...(excludeQuizId ? { _id: { $ne: excludeQuizId } } : {}) }).select('_id title');
+  if (conflict) throw new ApiError(409, `This video is already linked to "${conflict.title}". Unlink it first or pick another video.`);
+  return video._id;
+}
+
 router.post('/weekly', validate(weeklyBody), asyncHandler(async (req, res) => {
-  const { courseId, assignedStudentIds, ...rest } = req.body;
+  const { courseId, assignedStudentIds, videoId, ...rest } = req.body;
   await assertTrainerOwnsCourse(req.user._id, mustId(courseId, 'course'));
-  // AUDIT FIX: Validate and deduplicate assignedStudentIds
   const assignedStudents = rest.targetType === 'students' ? uniqIds(assignedStudentIds || []).map((id) => mustId(id, 'student')) : [];
+  const linkedVideo = await resolveAssociatedVideo(videoId, courseId);
   const quiz = await Quiz.create({
     ...rest,
     kind: 'weekly',
     course: courseId,
+    video: linkedVideo,
     trainer: req.user._id,
     uploadedBy: req.user._id,
     uploadedByName: req.user.name,
@@ -96,13 +148,174 @@ router.get('/:id/attempts', asyncHandler(async (req, res) => {
 }));
 
 router.post('/generate', validate(z.object({
-  courseId: z.string(), topic: z.string().trim().max(1000).optional().default(''), count: z.coerce.number().int().min(3).max(30).default(10), videoIds: z.array(z.string()).max(30).default([]),
+  courseId: z.string(),
+  topic: z.string().trim().max(1000).optional().default(''),
+  transcript: z.string().trim().max(60000).optional().default(''),
+  count: z.coerce.number().int().min(1).max(30).default(10),
+  videoIds: z.array(z.string()).max(30).default([]),
+  questionTypes: z.array(z.enum(['single', 'boolean', 'text'])).min(1).max(3).optional().default(['single']),
+  difficulty: z.enum(['mixed', 'easy', 'medium', 'hard']).optional().default('mixed'),
 })), asyncHandler(async (req, res) => {
-  await assertTrainerOwnsCourse(req.user._id, mustId(req.body.courseId, 'course'));
-  const videos = req.body.videoIds.length ? await Video.find({ _id: { $in: req.body.videoIds }, course: req.body.courseId }).select('title chapterTitle transcript description').lean() : [];
-  const material = prepareWeeklyMaterial(videos);
-  const questions = await generateQuizFromMaterial({ topic: req.body.topic, material, count: req.body.count });
-  res.json({ questions }); // returned for review; nothing is saved until the trainer saves the quiz
+  const totalStart = Date.now();
+  const requestId = crypto.randomUUID().slice(0, 8);
+  const { courseId, topic, transcript, count, videoIds, questionTypes, difficulty } = req.body;
+  await assertTrainerOwnsCourse(req.user._id, mustId(courseId, 'course'));
+  if (!videoIds.length && !transcript.trim() && !topic.trim()) {
+    throw new ApiError(400, 'Select at least one lesson video, paste a transcript, or enter a focus topic.');
+  }
+
+  const genKey = `${req.user._id}:${courseId}`;
+  if (inFlightGenerations.has(genKey)) {
+    throw new ApiError(409, 'Quiz generation is already in progress for this course. Please wait for it to finish.');
+  }
+  inFlightGenerations.add(genKey);
+  try {
+
+  const emitStage = (stage, label, extra = {}) => {
+    emitToUser(String(req.user._id), 'quiz:generate:stage', { requestId, stage, label, ...extra });
+  };
+
+  emitStage(1, 'Retrieving lesson transcript');
+  const mongoStart = Date.now();
+  const videos = videoIds.length
+    ? await Video.find({ _id: { $in: videoIds }, course: courseId }).select('title chapterTitle transcript transcriptStatus description file').lean()
+    : [];
+  const mongoTranscriptMs = Date.now() - mongoStart;
+
+  // Reuse cached transcripts wherever available; only fetch video files for lessons without a usable transcript.
+  const cachedVideos = videos.filter((v) => v.transcript && v.transcript.trim().length >= 40);
+  const uncachedVideos = videos.filter((v) => !v.transcript || v.transcript.trim().length < 40);
+
+  emitStage(2, 'Preparing lesson content', { cached: uncachedVideos.length === 0 });
+  const prepStart = Date.now();
+  const cachedMaterial = prepareWeeklyMaterial(cachedVideos);
+  const manualTranscript = transcript ? `Transcript:\n${transcript}` : '';
+  const combinedMaterial = [cachedMaterial, manualTranscript].filter(Boolean).join('\n\n');
+  const transcriptPrepMs = Date.now() - prepStart;
+
+  let r2DownloadMs = 0;
+  let geminiUploadMs = 0;
+  let geminiApiMs = 0;
+  let jsonParseMs = 0;
+  let modelUsed = null;
+  let geminiRequests = 0;
+
+  if (uncachedVideos.length > 0) {
+    const releases = [];
+    const files = [];
+    try {
+      const r2Start = Date.now();
+      for (const v of uncachedVideos) {
+        if (v.file?.key && geminiMimeFor(v.file.originalName)) {
+          let lc;
+          try {
+            lc = await localCopy(v.file);
+          } catch (copyErr) {
+            throw new ApiError(502, `Could not retrieve video "${v.title}" from storage: ${copyErr.message || 'storage error'}`);
+          }
+          releases.push(lc.release);
+          files.push({ filePath: lc.path, fileName: v.file.originalName, title: v.title });
+        }
+      }
+      r2DownloadMs = files.length ? Date.now() - r2Start : 0;
+
+      if (files.length > 0) {
+        emitStage(3, 'Generating questions with Gemini', { cached: false });
+        const result = await generateFlexibleQuizFromVideos({
+          files,
+          topic,
+          material: combinedMaterial,
+          count,
+          questionTypes,
+          difficulty,
+        });
+        emitStage(4, 'Preparing quiz preview', { cached: false });
+        if (result._perf) {
+          geminiUploadMs = result._perf.geminiUploadMs || 0;
+          geminiApiMs = result._perf.geminiApiMs || 0;
+          jsonParseMs = result._perf.jsonParseMs || 0;
+          modelUsed = result._perf.modelUsed || null;
+          geminiRequests = result._perf.geminiRequests || 1;
+        }
+        // Cache extracted lesson summary onto a single analyzed video so future generations are instant
+        if (uncachedVideos.length === 1 && result.lessonSummary && result.lessonSummary.length >= 40) {
+          await Video.updateOne(
+            { _id: uncachedVideos[0]._id },
+            { $set: { transcript: result.lessonSummary, transcriptStatus: 'completed', transcribedAt: new Date(), transcriptError: '' } }
+          ).catch(() => {});
+        }
+        const perf = {
+          requestId,
+          videoIds,
+          cachedTranscriptUsed: cachedVideos.length > 0 && uncachedVideos.length === 0,
+          mongoTranscriptMs,
+          transcriptPrepMs,
+          r2DownloadMs,
+          geminiUploadMs,
+          geminiApiMs,
+          jsonParseMs,
+          modelUsed,
+          geminiRequests,
+          totalMs: Date.now() - totalStart,
+        };
+        if (process.env.NODE_ENV !== 'test') {
+          console.log('[QUIZ PERFORMANCE]', JSON.stringify(perf));
+        }
+        emitStage(5, 'Generation completed', { cached: false });
+        return res.json({ questions: result.questions, perf });
+      }
+    } finally {
+      await Promise.all(releases.map((r) => r().catch(() => {})));
+    }
+  }
+
+  // Only use rich descriptions (>80 chars) if no video files were analyzable and no transcript existed; never generate from filenames/titles alone
+  const descMaterial = !combinedMaterial && uncachedVideos.length ? prepareWeeklyMaterial(uncachedVideos) : '';
+  const finalMaterial = [combinedMaterial, descMaterial].filter(Boolean).join('\n\n');
+  if (videoIds.length > 0 && !finalMaterial && !topic.trim()) {
+    const statuses = uncachedVideos.map((v) => `${v.title}: ${v.transcriptStatus || 'none'}`).join(', ');
+    throw new ApiError(422, `Transcript is unavailable for the selected video(s) (${statuses}). Wait for transcription to finish, upload a supported video file, or paste a transcript.`);
+  }
+
+  emitStage(3, 'Generating questions with Gemini', { cached: uncachedVideos.length === 0 });
+  const questions = await generateQuizFromMaterial({
+    topic,
+    material: finalMaterial,
+    count,
+    questionTypes,
+    difficulty,
+  });
+  emitStage(4, 'Preparing quiz preview', { cached: uncachedVideos.length === 0 });
+
+  if (questions._perf) {
+    geminiApiMs = questions._perf.geminiApiMs || 0;
+    jsonParseMs = questions._perf.jsonParseMs || 0;
+    modelUsed = questions._perf.modelUsed || null;
+    geminiRequests = questions._perf.geminiRequests || 1;
+  }
+
+  const perf = {
+    requestId,
+    videoIds,
+    cachedTranscriptUsed: cachedVideos.length > 0 && uncachedVideos.length === 0,
+    mongoTranscriptMs,
+    transcriptPrepMs,
+    r2DownloadMs,
+    geminiUploadMs,
+    geminiApiMs,
+    jsonParseMs,
+    modelUsed,
+    geminiRequests,
+    totalMs: Date.now() - totalStart,
+  };
+  if (process.env.NODE_ENV !== 'test') {
+    console.log('[QUIZ PERFORMANCE]', JSON.stringify(perf));
+  }
+  emitStage(5, 'Generation completed', { cached: perf.cachedTranscriptUsed });
+  return res.json({ questions, perf });
+  } finally {
+    inFlightGenerations.delete(genKey);
+  }
 }));
 
 router.put('/:id', asyncHandler(async (req, res) => {
@@ -117,11 +330,13 @@ router.put('/:id', asyncHandler(async (req, res) => {
   } else {
     const body = weeklyBody.parse({ courseId: String(q.course), ...req.body });
     const assignedStudents = body.targetType === 'students' ? uniqIds(body.assignedStudentIds || []).map((id) => mustId(id, 'student')) : [];
+    const linkedVideo = body.videoId !== undefined ? await resolveAssociatedVideo(body.videoId, q.course, q._id) : q.video;
     Object.assign(q, {
       title: body.title,
       description: body.description,
       chapterTitle: body.chapterTitle,
       week: body.week,
+      video: linkedVideo,
       questions: body.questions,
       durationMin: body.durationMin,
       maxMarks: body.maxMarks,
@@ -145,7 +360,9 @@ router.put('/:id', asyncHandler(async (req, res) => {
 router.post('/video/:videoId', validate(z.object({ title: z.string().trim().optional(), questions: z.array(questionSchema).max(10) })), asyncHandler(async (req, res) => {
   const v = await Video.findById(mustId(req.params.videoId, 'video'));
   if (!v) throw new ApiError(404, 'Video not found');
-  await assertTrainerOwnsCourse(req.user._id, v.course);
+  const isOwnSpecialVideo = req.user.canUploadWithoutTeam === true
+    && (String(v.trainer) === String(req.user._id) || String(v.uploadedBy) === String(req.user._id));
+  if (!isOwnSpecialVideo) await assertTrainerOwnsCourse(req.user._id, v.course);
   if (v.quizStatus === 'generating') throw new ApiError(409, 'Quiz generation is still running');
   const existing = await Quiz.findOne({ video: v._id });
   if (existing?.status === 'published') throw new ApiError(409, 'Unpublish the quiz before replacing its questions');
@@ -160,6 +377,19 @@ router.post('/:id/publish', asyncHandler(async (req, res) => {
   if (q.kind === 'video') {
     const v = await Video.findById(q.video);
     if (!v) throw new ApiError(404, 'Video not found');
+    const independent = req.body?.independent === true || req.query?.independent === '1';
+    if (independent) {
+      if (q.questions.length !== config.videoQuizSize) throw new ApiError(409, `A video quiz needs exactly ${config.videoQuizSize} questions before it can be published`);
+      const bad = q.questions.find((item) => item.options.length !== 4 || item.correctIndex == null);
+      if (bad) throw new ApiError(409, 'Fix the incomplete quiz questions first');
+      q.status = 'published';
+      q.publishedAt = new Date();
+      await q.save();
+      const students = await studentIdsOfCourse(q.course);
+      emitToUsers(students, 'quiz:published', { videoId: String(v._id), quizId: String(q._id), courseId: String(q.course), title: q.title });
+      await logActivity(req.user, 'quiz_publish', { entity: 'quiz', entityId: q._id, detail: q.title });
+      return res.json({ quiz: q });
+    }
     await publishVideoQuiz(req.user, v);
     return res.json({ quiz: await Quiz.findById(q._id) });
   }
@@ -184,8 +414,17 @@ router.post('/:id/publish', asyncHandler(async (req, res) => {
 
 router.post('/:id/unpublish', asyncHandler(async (req, res) => {
   const q = await ownQuiz(req);
-  if (q.kind === 'video') await unpublishVideoQuiz(req.user, await Video.findById(q.video));
-  else {
+  if (q.kind === 'video') {
+    const independent = req.body?.independent === true || req.query?.independent === '1';
+    if (independent) {
+      q.status = 'draft';
+      await q.save();
+      await QuizAttempt.deleteMany({ quiz: q._id, status: 'in_progress' });
+      emitToUsers(await studentIdsOfCourse(q.course), 'assignment:changed', { type: 'quiz_unpublished', courseId: String(q.course) });
+      return res.json({ quiz: q });
+    }
+    await unpublishVideoQuiz(req.user, await Video.findById(q.video));
+  } else {
     q.status = 'draft';
     await q.save();
     await QuizAttempt.deleteMany({ quiz: q._id, status: 'in_progress' });
@@ -194,9 +433,24 @@ router.post('/:id/unpublish', asyncHandler(async (req, res) => {
   res.json({ quiz: await Quiz.findById(q._id) });
 }));
 
+router.patch('/:id/associate', validate(z.object({ videoId: z.string().nullable() })), asyncHandler(async (req, res) => {
+  const q = await ownQuiz(req);
+  const linkedVideo = await resolveAssociatedVideo(req.body.videoId, q.course, q._id);
+  q.video = linkedVideo;
+  if (linkedVideo) {
+    const v = await Video.findById(linkedVideo).select('chapterTitle');
+    if (v && !q.chapterTitle) q.chapterTitle = v.chapterTitle;
+  }
+  await q.save();
+  const populated = await Quiz.findById(q._id).populate('video', 'title chapterTitle').populate('course', 'title');
+  res.json({ quiz: populated });
+}));
+
 router.delete('/:id', asyncHandler(async (req, res) => {
   const q = await ownQuiz(req);
-  if (q.kind === 'video') throw new ApiError(400, 'A video quiz is deleted together with its video. Edit or regenerate its questions instead.');
+  if (q.video) {
+    await Video.updateOne({ _id: q.video }, { $set: { quizStatus: 'none', quizSource: '', quizError: '' } });
+  }
   await Promise.all([QuizAttempt.deleteMany({ quiz: q._id }), q.deleteOne()]);
   res.json({ ok: true });
 }));

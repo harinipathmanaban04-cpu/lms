@@ -21,9 +21,7 @@ export async function sanitizeTeams() {
 export async function ensureSpecialTrainerPermissions() {
   try {
     const targetEmail = String(process.env.SPECIAL_UPLOAD_TRAINER_EMAIL || '').trim().toLowerCase();
-    const query = targetEmail
-      ? { role: 'trainer', email: targetEmail }
-      : { role: 'trainer', name: /^sakthiganesh$/i };
+    const query = { role: 'trainer', email: targetEmail || 'sakthiganesh@ecofriendlytech.com' };
     const trainer = await User.findOne(query).select('_id email canUploadWithoutTeam');
     if (trainer && !trainer.canUploadWithoutTeam) {
       await User.updateOne({ _id: trainer._id }, { $set: { canUploadWithoutTeam: true } });

@@ -4,9 +4,12 @@ import { boot, createUser, emitAck, waitFor } from './helpers.js';
 import { installGeminiMock } from './helpers.gemini.js';
 import { drainQuizQueue } from '../services/quizJob.js';
 import { __setFetch } from '../services/gemini.js';
-import { Quiz, VideoProgress, QuizAttempt } from '../models/Learning.js';
+import { Quiz, VideoProgress, QuizAttempt, StudyMaterial } from '../models/Learning.js';
+import { User } from '../models/User.js';
+import { signAccess } from '../middleware/auth.js';
 
 const VIDEO = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'lesson.mp4');
+const PDF = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'notes.pdf');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let ctx; let T; let S; let S2; let course; let log; const vids = [];
 
@@ -27,6 +30,77 @@ const upload = (h, over = {}) => {
   if (over.transcript) r.field('transcript', over.transcript);
   return r.attach('video', VIDEO);
 };
+
+const uploadMaterial = (h, courseId = course._id) => ctx.api.post('/api/materials').set(h)
+  .field('courseId', courseId)
+  .field('title', 'Course notes')
+  .field('description', 'Supplementary lesson notes')
+  .attach('file', PDF);
+
+describe('study material uploads and course identifiers', () => {
+  test('assigned trainer uploads a PDF; assigned student can list and download it, but cannot upload', async () => {
+    const r = await uploadMaterial(T.h);
+    expect(r.status).toBe(201);
+    const materialId = r.body.material._id;
+    const stored = await StudyMaterial.findById(materialId);
+    expect(String(stored.course)).toBe(String(course._id));
+    expect(String(stored.trainer)).toBe(T.id);
+    expect(String(stored.uploadedBy)).toBe(T.id);
+    expect(stored.file.key).toBeTruthy();
+    expect(stored.file.size).toBeGreaterThan(0);
+
+    const list = await ctx.api.get(`/api/materials?course=${course._id}`).set(S.h);
+    expect(list.status).toBe(200);
+    expect(list.body.items.map((item) => item._id)).toContain(materialId);
+    const download = await ctx.api.get(`/api/materials/${materialId}/file?t=${S.mediaToken}`).buffer(true);
+    expect(download.status).toBe(200);
+    expect(download.headers['content-type']).toMatch(/application\/pdf/i);
+
+    expect((await uploadMaterial(S.h)).status).toBe(403);
+    await ctx.api.delete(`/api/materials/${materialId}`).set(T.h);
+  });
+
+  test('rejects a course name or malformed identifier with an actionable error', async () => {
+    const r = await uploadMaterial(T.h, 'Fullstack');
+    expect(r.status).toBe(400);
+    expect(r.body.message).toMatch(/invalid course id/i);
+  });
+
+  test('Sakthiganesh permission allows both upload types without team or course assignment', async () => {
+    const user = await User.create({
+      name: 'Sakthiganesh',
+      email: 'sakthiganesh-upload@test.io',
+      role: 'trainer',
+      passwordHash: 'test-hash',
+      canUploadWithoutTeam: true,
+    });
+    const auth = { Authorization: `Bearer ${signAccess(user)}` };
+    expect((await ctx.api.get('/api/trainer/courses').set(auth)).body.items.map((c) => String(c._id))).toContain(String(course._id));
+
+    const material = await uploadMaterial(auth);
+    expect(material.status).toBe(201);
+    const video = await upload(auth, { title: 'Special trainer lesson' });
+    expect(video.status).toBe(201);
+    const trainerMaterials = await ctx.api.get(`/api/materials?course=${course._id}`).set(auth);
+    expect(trainerMaterials.body.items.map((item) => item._id)).toContain(material.body.material._id);
+    const trainerVideos = await ctx.api.get(`/api/trainer/videos?course=${course._id}`).set(auth);
+    expect(trainerVideos.body.items.map((item) => item._id)).toContain(video.body.video._id);
+    await drainQuizQueue();
+    const generated = await ctx.api.get(`/api/trainer/videos/${video.body.video._id}`).set(auth);
+    expect(generated.body.video.quizStatus).toBe('ready');
+    expect(generated.body.quiz.questions).toHaveLength(5);
+    const quiz = await ctx.api.get(`/api/trainer/quizzes/${generated.body.quiz._id}`).set(auth);
+    expect(quiz.status).toBe(200);
+    const edited = await ctx.api.put(`/api/trainer/quizzes/${generated.body.quiz._id}`).set(auth)
+      .send({ questions: generated.body.quiz.questions });
+    expect(edited.status).toBe(200);
+    expect((await ctx.api.post(`/api/trainer/videos/${video.body.video._id}/publish`).set(auth)).status).toBe(200);
+    expect((await ctx.api.post(`/api/trainer/videos/${video.body.video._id}/unpublish`).set(auth)).status).toBe(200);
+
+    await ctx.api.delete(`/api/materials/${material.body.material._id}`).set(auth);
+    await ctx.api.delete(`/api/trainer/videos/${video.body.video._id}`).set(auth);
+  });
+});
 
 describe('course assignment visibility', () => {
   test('trainer sees assigned course + students; student sees course; admin course assignment notifies', async () => {

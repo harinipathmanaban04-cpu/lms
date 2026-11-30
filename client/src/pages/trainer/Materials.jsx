@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Upload, FileText, Presentation, File, Trash2, Pencil, Download, Eye } from 'lucide-react';
 import { api, mediaUrl } from '../../services/api.js';
 import { useApi } from '../../hooks/useApi.js';
@@ -18,9 +18,13 @@ function MaterialForm({ courses, initial, onClose, onSaved }) {
   const [file, setFile] = useState(null);
   const [busy, run] = useAction(toast);
   const vids = useApi(() => (courseId ? api.get('/trainer/videos', { course: courseId }) : Promise.resolve({ items: [] })), [courseId]);
+  useEffect(() => {
+    if (!initial && !courseId && courses.length) setCourseId(String(courses[0]._id));
+  }, [courseId, courses, initial]);
   const save = async () => {
     if (title.trim().length < 2) return toast.error('Enter a title');
     if (!initial && !file) return toast.error('Choose a file to upload');
+    if (!initial && !courses.some((course) => String(course._id) === String(courseId))) return toast.error('Select a course from the course list');
     const r = await run(async () => {
       if (initial) return api.patch(`/materials/${initial._id}`, { title, description, videoId });
       const fd = new FormData(); fd.append('courseId', courseId); fd.append('videoId', videoId); fd.append('title', title); fd.append('description', description); fd.append('file', file);

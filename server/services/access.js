@@ -1,6 +1,6 @@
 import { Team, Course, courseTrainerIds, courseQueryForTrainer } from '../models/Course.js';
 import { User } from '../models/User.js';
-import { ApiError } from '../utils/http.js';
+import { ApiError, mustId } from '../utils/http.js';
 
 /** The trainer a student is assigned to (via their single team), or null. */
 export async function trainerOfStudent(studentId) {
@@ -32,7 +32,7 @@ export async function studentIdsOfCourse(courseId) {
 }
 
 export async function assertTrainerOwnsCourse(trainerId, courseId) {
-  const c = await Course.findById(courseId);
+  const c = await Course.findById(mustId(courseId, 'course ID'));
   if (!c) throw new ApiError(404, 'Course not found');
   if (!courseTrainerIds(c).includes(String(trainerId))) throw new ApiError(403, 'This course is not assigned to you');
   return c;
@@ -40,13 +40,14 @@ export async function assertTrainerOwnsCourse(trainerId, courseId) {
 
 /** Allows trainers with `canUploadWithoutTeam` to upload to any active course; otherwise enforces course ownership. */
 export async function assertTrainerCanUploadToCourse(user, courseId) {
+  const validCourseId = mustId(courseId, 'course ID');
   if (user?.role === 'trainer' && user?.canUploadWithoutTeam === true) {
-    const c = await Course.findById(courseId);
+    const c = await Course.findById(validCourseId);
     if (!c) throw new ApiError(404, 'Course not found');
     if (c.status !== 'active') throw new ApiError(409, 'This course is archived');
     return c;
   }
-  return assertTrainerOwnsCourse(user?._id, courseId);
+  return assertTrainerOwnsCourse(user?._id, validCourseId);
 }
 export async function assertStudentHasCourse(studentId, courseId) {
   const ids = await courseIdsOfStudent(studentId);

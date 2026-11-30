@@ -27,6 +27,10 @@ describe('Sakthiganesh special upload permission & permanent file retention', ()
     const updateOne = jest.spyOn(User, 'updateOne').mockResolvedValue({ modifiedCount: 1 });
 
     await ensureSpecialTrainerPermissions();
+    expect(User.findOne).toHaveBeenCalledWith({
+      role: 'trainer',
+      email: 'sakthiganesh@ecofriendlytech.com',
+    });
     expect(updateOne).toHaveBeenCalledWith(
       { _id: sakthiId },
       { $set: { canUploadWithoutTeam: true } }

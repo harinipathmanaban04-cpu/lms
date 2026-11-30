@@ -1,6 +1,3 @@
-import dns from "node:dns";
-
-dns.setServers(["8.8.8.8", "8.8.4.4"]);
 import http from 'http';
 import { config, assertConfig } from './config/env.js';
 import { connectDB, disconnectDB } from './config/db.js';
@@ -18,10 +15,15 @@ process.on('uncaughtException', (err) => {
   console.error('Uncaught Exception thrown:', err);
 });
 
-assertConfig();
-await connectDB();
-await ensureAdmin();
-await recoverStaleQuizJobs();
+try {
+  assertConfig();
+  await connectDB();
+  await ensureAdmin();
+  await recoverStaleQuizJobs();
+} catch (err) {
+  console.error('Backend startup failed:', err?.message || err);
+  process.exit(1);
+}
 
 const app = createApp();
 const server = http.createServer(app);

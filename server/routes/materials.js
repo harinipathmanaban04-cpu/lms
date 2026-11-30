@@ -37,8 +37,9 @@ async function assertTrainerOwnsMaterial(user, m) {
 
 router.get('/', asyncHandler(async (req, res) => {
   const filter = {};
+  let myCourseIds = [];
   if (req.user.role === 'trainer') {
-    const myCourseIds = (await Course.find(courseQueryForTrainer(req.user._id)).select('_id').lean()).map((c) => c._id);
+    myCourseIds = (await Course.find(courseQueryForTrainer(req.user._id)).select('_id').lean()).map((c) => c._id);
     if (req.user.canUploadWithoutTeam) {
       filter.$or = [{ course: { $in: myCourseIds } }, { trainer: req.user._id }, { uploadedBy: req.user._id }];
     } else {
@@ -49,8 +50,13 @@ router.get('/', asyncHandler(async (req, res) => {
   if (req.query.course) {
     const cid = mustId(req.query.course);
     if (req.user.role === 'trainer') await assertTrainerCanUploadToCourse(req.user, cid);
-    delete filter.$or;
-    filter.course = cid;
+    const assignedToTrainer = myCourseIds.some((id) => String(id) === cid);
+    if (req.user.role === 'trainer' && req.user.canUploadWithoutTeam && !assignedToTrainer) {
+      filter.$or = [{ course: cid, trainer: req.user._id }, { course: cid, uploadedBy: req.user._id }];
+    } else {
+      delete filter.$or;
+      filter.course = cid;
+    }
   }
   if (req.user.role === 'student' && req.query.course) await assertStudentHasCourse(req.user._id, req.query.course);
   const items = await StudyMaterial.find(filter).populate('course', 'title').populate('video', 'title chapterTitle').sort({ createdAt: -1 }).limit(500).lean();
@@ -62,7 +68,7 @@ router.post('/', requireRole('trainer'), (req, res, next) => uploadMaterial(req,
   try {
     if (!file) throw new ApiError(400, 'Choose a file to upload');
     const b = meta.parse(req.body);
-    await assertTrainerCanUploadToCourse(req.user, mustId(b.courseId, 'course'));
+    await assertTrainerCanUploadToCourse(req.user, mustId(b.courseId, 'course ID'));
     let video = null;
     if (b.videoId) {
       video = await Video.findOne({ _id: mustId(b.videoId, 'video'), course: b.courseId });

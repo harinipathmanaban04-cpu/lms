@@ -26,6 +26,9 @@ const videoSchema = new Schema(
     status: { type: String, enum: ['draft', 'published'], default: 'draft', index: true },
     publishedAt: Date,
     transcript: { type: String, default: '', maxlength: 60000 },
+    transcriptStatus: { type: String, enum: ['none', 'pending', 'processing', 'completed', 'failed'], default: 'none' },
+    transcriptError: { type: String, default: '' },
+    transcribedAt: { type: Date, default: null },
     quizStatus: { type: String, enum: ['none', 'generating', 'ready', 'failed'], default: 'none' },
     quizSource: { type: String, enum: ['video', 'transcript', 'manual', ''], default: '' },
     quizError: { type: String, default: '' },
@@ -42,6 +45,9 @@ const questionSchema = new Schema({
   correctIndex: { type: Number, default: 0 },
   correctIndices: { type: [Number], default: [] },
   correctText: { type: String, default: '' },
+  marks: { type: Number, default: 1, min: 0 },
+  negativeMarks: { type: Number, default: 0, min: 0 },
+  difficulty: { type: String, enum: ['easy', 'medium', 'hard'], default: 'medium' },
   explanation: { type: String, default: '' },
 });
 
@@ -90,7 +96,7 @@ const attemptSchema = new Schema(
     status: { type: String, enum: ['in_progress', 'submitted'], default: 'in_progress' },
     startedAt: { type: Date, default: Date.now },
     submittedAt: Date,
-    answers: [{ question: Schema.Types.ObjectId, selected: Number, correct: Boolean, _id: false }],
+    answers: [{ question: Schema.Types.ObjectId, selected: Number, selectedIndices: [Number], selectedText: String, correct: Boolean, _id: false }],
     totalQuestions: Number,
     attempted: { type: Number, default: 0 },
     correct: { type: Number, default: 0 },
