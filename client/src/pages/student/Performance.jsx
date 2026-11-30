@@ -40,7 +40,7 @@ import {
   Tooltip,
   Legend,
 } from 'recharts';
-import { api, download, assetUrl } from '../../services/api.js';
+import { api, download, assetUrl, mediaUrl } from '../../services/api.js';
 import { useApi } from '../../hooks/useApi.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import {
@@ -164,7 +164,8 @@ function AssignmentDetailsModal({ assignment, onClose }) {
 
   const handleDownload = async (url, fallbackName) => {
     try {
-      await download(url, null, fallbackName);
+      const apiPath = url.startsWith('/api/') ? url.slice(4) : url;
+      await download(apiPath, null, fallbackName);
       toast.success('Download started');
     } catch (e) {
       toast.error(e.message || 'Download failed');
@@ -172,7 +173,7 @@ function AssignmentDetailsModal({ assignment, onClose }) {
   };
 
   const openPreview = (url) => {
-    window.open(url, '_blank', 'noopener,noreferrer');
+    window.open(mediaUrl(url), '_blank', 'noopener,noreferrer');
   };
 
   return (
