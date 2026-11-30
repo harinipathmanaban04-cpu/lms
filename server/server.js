@@ -54,7 +54,7 @@ server.on('error', (err) => {
   process.exit(1);
 });
 
-server.listen(config.port, () => {
+server.listen(config.port,'0.0.0.0', () => {
   console.log(`LMS API + Socket.IO listening on http://localhost:${config.port}`);
 });
 
