@@ -17,9 +17,13 @@ export async function studentIdsOfTrainer(trainerId) {
   return ids.filter((id) => id !== String(trainerId));
 }
 export async function courseIdsOfStudent(studentId) {
-  const t = await trainerOfStudent(studentId);
-  if (!t) return [];
-  const courses = await Course.find({ ...courseQueryForTrainer(t.trainerId), status: 'active' }).select('_id');
+  const trainers = await trainersOfStudent(studentId);
+  if (!trainers.length) return [];
+  const tIds = trainers.map((t) => t.trainerId);
+  const courses = await Course.find({
+    $or: [{ trainers: { $in: tIds } }, { trainer: { $in: tIds } }],
+    status: 'active',
+  }).select('_id');
   return courses.map((c) => String(c._id));
 }
 export async function studentIdsOfCourse(courseId) {

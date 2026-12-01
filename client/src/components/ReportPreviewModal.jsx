@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, FileDown, FileSpreadsheet, Printer } from 'l
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import logoImg from '../assets/logo.png';
 import { Badge, Modal, Spinner } from './ui.jsx';
+import { fmtDateTime } from '../utils/format.js';
 
 const PAGE_SIZE = 15;
 
@@ -38,7 +39,7 @@ export default function ReportPreviewModal({
     return out;
   }, [filters]);
 
-  const generatedAt = useMemo(() => new Date().toLocaleString('en-IN'), [open, report?.title]);
+  const generatedAt = useMemo(() => fmtDateTime(new Date()), [open, report?.title]);
 
   return (
     <Modal

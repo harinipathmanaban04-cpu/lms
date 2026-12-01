@@ -1,10 +1,11 @@
 import { Router } from 'express';
 import { User } from '../models/User.js';
-import { Course, Team, courseTrainerIds, courseQueryForTrainer } from '../models/Course.js';
+import { Course, Team, courseTrainerIds, courseTrainerList, courseQueryForTrainer } from '../models/Course.js';
 import { Video, VideoProgress, Quiz, QuizAttempt } from '../models/Learning.js';
 import { LiveClass, ActivityLog, Notification } from '../models/Comms.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
 import { asyncHandler, ApiError, mustId, oid, pageParams, paged, escapeRegex, round, pct } from '../utils/http.js';
+import { formatIST, istDateKey, istDateRange } from '../utils/datetime.js';
 import { studentMetrics } from '../services/metrics.js';
 import { REPORTS, getReportsSummary, toCsv, writePdf, writeAllPdf, writeXlsx, writeAllXlsx } from '../services/reports.js';
 import { logActivity } from '../services/activity.js';
@@ -21,7 +22,7 @@ router.get('/gemini-health', asyncHandler(async (req, res) => {
   res.status(health.ok ? 200 : 503).json(health);
 }));
 
-const dateRange = (q, field) => (q.from || q.to ? { [field]: { ...(q.from ? { $gte: new Date(q.from) } : {}), ...(q.to ? { $lte: new Date(new Date(q.to).getTime() + 86399999) } : {}) } } : {});
+const dateRange = (q, field) => istDateRange(q, field);
 
 router.get('/dashboard', asyncHandler(async (req, res) => {
   const q = req.query;
@@ -32,7 +33,7 @@ router.get('/dashboard', asyncHandler(async (req, res) => {
   const courseFilter = { status: 'active' };
   if (trainerIds) Object.assign(courseFilter, { $or: [{ trainers: { $in: trainerIds } }, { trainer: { $in: trainerIds } }] });
   if (q.course) courseFilter._id = mustId(q.course);
-  const courses = await Course.find(courseFilter).populate('trainer', 'name').lean();
+  const courses = await Course.find(courseFilter).populate('trainer', 'name').populate('trainers', 'name').lean();
   courseIds = courses.map((c) => c._id);
   const allStudents = studentIds || (await User.find({ role: 'student' }).select('_id')).map((u) => String(u._id));
   const metrics = await studentMetrics(allStudents, { courseIds: q.course || trainerIds ? courseIds : null });
@@ -53,11 +54,12 @@ router.get('/dashboard', asyncHandler(async (req, res) => {
   const rows = [...metrics.values()];
   const courseCompletion = courses.map((c) => {
     const cs = rows.map((m) => m.courses.find((x) => String(x.courseId) === String(c._id))).filter(Boolean);
-    return { courseId: c._id, title: c.title, trainer: c.trainer?.name || '—', students: cs.length, completed: cs.filter((x) => x.status === 'completed').length, avgProgress: cs.length ? round(cs.reduce((s, x) => s + x.progressPct, 0) / cs.length) : 0 };
+    const tNames = courseTrainerList(c).map((t) => t.name).filter(Boolean).join(', ');
+    return { courseId: c._id, title: c.title, trainer: tNames || c.trainer?.name || '—', students: cs.length, completed: cs.filter((x) => x.status === 'completed').length, avgProgress: cs.length ? round(cs.reduce((s, x) => s + x.progressPct, 0) / cs.length) : 0 };
   });
   const byDay = new Map();
-  // AUDIT FIX: Guard against missing submittedAt on submitted attempts
-  attempts.forEach((a) => { const dt = a.submittedAt || a.createdAt; if (!dt) return; const d = dt.toISOString().slice(0, 10); const e = byDay.get(d) || { date: d, total: 0, n: 0, passed: 0 }; e.total += a.percentage; e.n += 1; e.passed += a.passed ? 1 : 0; byDay.set(d, e); });
+  // AUDIT FIX: Guard against missing submittedAt on submitted attempts & group by IST calendar date
+  attempts.forEach((a) => { const dt = a.submittedAt || a.createdAt; if (!dt) return; const d = istDateKey(dt); if (!d) return; const e = byDay.get(d) || { date: d, total: 0, n: 0, passed: 0 }; e.total += a.percentage; e.n += 1; e.passed += a.passed ? 1 : 0; byDay.set(d, e); });
   res.json({
     stats: {
       trainers: sumN('trainer'), students: sumN('student'), activeAccounts: cnt('trainer', 'active') + cnt('student', 'active'), inactiveAccounts: cnt('trainer', 'inactive') + cnt('student', 'inactive'),
@@ -285,7 +287,7 @@ router.get('/reports/export/all', asyncHandler(async (req, res) => {
   ]);
   const summaryRows = [
     { label: 'Company', value: 'Eco Friendly Tech Solutions' },
-    { label: 'Generated At', value: new Date().toISOString().slice(0, 16).replace('T', ' ') },
+    { label: 'Generated At', value: formatIST(new Date()) },
     { label: 'Total Users', value: summary.cards.totalUsers },
     { label: 'Total Admins', value: summary.cards.totalAdmins },
     { label: 'Total Trainers', value: summary.cards.totalTrainers },

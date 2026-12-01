@@ -28,7 +28,7 @@ function CourseSection({ course, statusFilter, onReviewQuiz }) {
   const { data, loading } = useApi(
     () => api.get(`/student/courses/${course._id}`),
     [course._id],
-    { events: ['video:published', 'progress:update', 'quiz:submitted'] }
+    { events: ['video:published', 'video:deleted', 'quiz:published', 'progress:update', 'quiz:submitted', 'assignment:changed'] }
   );
 
   const chapters = data?.chapters || [];
@@ -256,7 +256,7 @@ export default function MyVideos() {
 
   // Fetch all student courses
   const coursesApi = useApi(() => api.get('/student/courses'), [], {
-    events: ['video:published', 'progress:update', 'quiz:submitted', 'assignment:changed'],
+    events: ['video:published', 'video:deleted', 'quiz:published', 'progress:update', 'quiz:submitted', 'assignment:changed'],
   });
 
   const courses = coursesApi.data?.items || [];

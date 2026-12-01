@@ -5,6 +5,7 @@ import { LiveClass, Attendance } from '../models/Comms.js';
 import { Course } from '../models/Course.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
 import { asyncHandler, validate, ApiError, mustId } from '../utils/http.js';
+import { istDateRange } from '../utils/datetime.js';
 import { assertTrainerOwnsCourse, courseIdsOfStudent, studentIdsOfCourse, assertStudentHasCourse } from '../services/access.js';
 import { attendanceView, joinClass, leaveClass, heartbeatClass, classWindowOpen, getStudentAttendances } from '../services/attendance.js';
 import { notifyUsers } from '../services/notify.js';
@@ -56,7 +57,7 @@ router.get('/', asyncHandler(async (req, res) => {
     }
   }
   if (req.user.role === 'admin' && req.query.trainer) f.trainer = mustId(req.query.trainer);
-  if (req.query.from || req.query.to) f.startsAt = { ...(req.query.from ? { $gte: new Date(req.query.from) } : {}), ...(req.query.to ? { $lte: new Date(req.query.to) } : {}) };
+  if (req.query.from || req.query.to) Object.assign(f, istDateRange(req.query, 'startsAt'));
   const items = await LiveClass.find(f).populate('course', 'title').populate('trainer', 'name avatar').sort({ startsAt: req.query.order === 'desc' ? -1 : 1 }).limit(500).lean();
   let out = items.map((c) => view(c));
   if (req.query.status) out = out.filter((c) => c.status === req.query.status);

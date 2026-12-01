@@ -34,7 +34,7 @@ import {
 } from '../../components/ui.jsx';
 import { CourseCover } from '../admin/Courses.jsx';
 import { MaterialIcon } from '../trainer/Materials.jsx';
-import { fmtDateTime, timeAgo } from '../../utils/format.js';
+import { fmtDateTime, timeAgo, istDayStart, istDayEnd } from '../../utils/format.js';
 import studentIllustration from '../../assets/student-study.png';
 
 export default function StudentDashboard() {
@@ -72,19 +72,23 @@ export default function StudentDashboard() {
 
   const visibleUpcoming = useMemo(() => {
     if (!data?.upcoming) return [];
+    const fromD = istDayStart(f.from);
+    const toD = istDayEnd(f.to);
     return data.upcoming.filter((c) => {
       if (f.course && String(c.course?._id) !== String(f.course)) return false;
-      if (f.from && new Date(c.startsAt) < new Date(f.from)) return false;
-      if (f.to && new Date(c.startsAt) > new Date(`${f.to}T23:59:59`)) return false;
+      if (fromD && new Date(c.startsAt) < fromD) return false;
+      if (toD && new Date(c.startsAt) > toD) return false;
       return true;
     });
   }, [data?.upcoming, f.course, f.from, f.to]);
 
   const visibleWeekly = useMemo(() => {
     if (!data?.weekly) return [];
+    const fromD = istDayStart(f.from);
+    const toD = istDayEnd(f.to);
     return data.weekly.filter((w) => {
-      if (f.from && w.submittedAt && new Date(w.submittedAt) < new Date(f.from)) return false;
-      if (f.to && w.submittedAt && new Date(w.submittedAt) > new Date(`${f.to}T23:59:59`)) return false;
+      if (fromD && w.submittedAt && new Date(w.submittedAt) < fromD) return false;
+      if (toD && w.submittedAt && new Date(w.submittedAt) > toD) return false;
       return true;
     });
   }, [data?.weekly, f.from, f.to]);

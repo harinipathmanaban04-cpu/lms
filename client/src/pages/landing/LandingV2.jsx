@@ -189,75 +189,7 @@ export function Heading({ eyebrow, title, desc, center = true, icon: Icon = Spar
   );
 }
 
-/* ───────────── HERO 3D SCENE (CSS 3D + mouse parallax) ───────────── */
-const PARTICLES = Array.from({ length: 16 }, (_, i) => ({
-  l: (i * 37 + 11) % 96, t: (i * 53 + 7) % 92, s: 4 + (i % 4) * 2, d: 5 + (i % 5), z: 20 + (i % 6) * 22,
-}));
-
-function Layer({ z = 0, className = '', style, children }) {
-  return <div className={`absolute ${className}`} style={{ transform: `translateZ(${z}px)`, ...style }}>{children}</div>;
-}
-
-export function HeroScene() {
-  const ref = useRef(null);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el || reduced() || window.matchMedia('(pointer: coarse)').matches) return undefined;
-    let raf;
-    const move = (e) => {
-      const r = el.getBoundingClientRect();
-      const x = (e.clientX - (r.left + r.width / 2)) / window.innerWidth;
-      const y = (e.clientY - (r.top + r.height / 2)) / window.innerHeight;
-      cancelAnimationFrame(raf);
-      raf = requestAnimationFrame(() => { el.style.setProperty('--ry', `${x * 24}deg`); el.style.setProperty('--rx', `${-y * 18}deg`); });
-    };
-    window.addEventListener('mousemove', move, { passive: true });
-    return () => { window.removeEventListener('mousemove', move); cancelAnimationFrame(raf); };
-  }, []);
-
-  return (
-    <div className="lp-scene relative mx-auto h-[270px] w-full max-w-[620px] sm:h-[420px] lg:h-[520px]" aria-hidden="false">
-      <div ref={ref} className="lp-stage absolute inset-0">
-        <Layer z={-90} className="inset-0"><div className="lp-blob absolute left-[12%] top-[14%] h-[70%] w-[70%] rounded-full bg-[#16B5AA]/30 blur-3xl" /><div className="lp-blob absolute bottom-[6%] right-[4%] h-[40%] w-[40%] rounded-full bg-[#FF704B]/20 blur-3xl" style={{ animationDelay: '-4s' }} /></Layer>
-
-        {PARTICLES.map((p, i) => (
-          <Layer key={i} z={p.z} style={{ left: `${p.l}%`, top: `${p.t}%` }}>
-            <span className="lp-float block rounded-full bg-[#16B5AA]" style={{ width: p.s, height: p.s, opacity: 0.55, '--d': `${p.d}s`, '--a': '10px', boxShadow: '0 0 12px #16B5AA' }} />
-          </Layer>
-        ))}
-
-        {/* Laptop */}
-        <Layer z={20} className="left-[11%] top-[12%] w-[78%] sm:left-[14%] sm:top-[18%] sm:w-[72%] lg:left-[6%] lg:top-[20%] lg:w-[68%]">
-          <div className="lp-float" style={{ '--d': '8s', '--a': '8px' }}>
-            <div className="lp-laptop">
-              <div className="lp-lid">
-                <div className="flex h-full gap-2 rounded-[10px] bg-[#F1FAF9] p-2">
-                  <div className="flex w-[13%] flex-col items-center gap-2 rounded-lg bg-[#103D4B] py-2">
-                    <img src={logoImg} alt="" className="h-3.5 w-3.5 rounded-sm bg-white object-contain p-px" />
-                    {[0, 1, 2, 3].map((i) => <span key={i} className={`h-1.5 w-4 rounded-full ${i === 0 ? 'bg-[#16B5AA]' : 'bg-white/25'}`} />)}
-                  </div>
-                  <div className="flex min-w-0 flex-1 flex-col gap-2">
-                    <div className="flex items-center justify-between"><span className="h-2 w-1/3 rounded-full bg-[#103D4B]/80" /><span className="h-3 w-3 rounded-full bg-[#FF704B]" /></div>
-                    <div className="grid grid-cols-3 gap-1.5">
-                      {[['#078F91', '12'], ['#FF704B', '86%'], ['#704181', '4']].map(([c, t]) => (
-                        <div key={c} className="rounded-md bg-white p-1.5 shadow-sm"><span className="block h-1 w-5 rounded-full" style={{ background: c }} /><span className="mt-1 block font-display text-[9px] font-bold text-[#103D4B] sm:text-[11px]">{t}</span></div>
-                      ))}
-                    </div>
-                    <div className="flex flex-1 items-end gap-1 rounded-md bg-white p-2 shadow-sm">
-                      {[40, 62, 48, 78, 58, 92, 70].map((h, i) => <span key={i} className="lp-bar flex-1 rounded-t bg-gradient-to-t from-[#078F91] to-[#52BAB5]" style={{ height: `${h}%`, animationDelay: `${i * 120}ms` }} />)}
-                    </div>
-                  </div>
-                </div>
-              </div>
-              <div className="lp-base" />
-            </div>
-          </div>
-        </Layer>
-
-      </div>
-    </div>
-  );
-}
+/* ───────────── HERO VISUAL ───────────── */
 
 const CM = (file) => `https://commons.wikimedia.org/wiki/Special:FilePath/${file}`;
 
@@ -453,15 +385,12 @@ class Boundary extends Component {
   render() { return this.state.failed ? this.props.fallback : this.props.children; }
 }
 const webgl = () => { try { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')); } catch { return false; } };
-/** Real 3D (React Three Fiber) on capable desktops; lightweight CSS-3D scene on mobile, reduced-motion or no WebGL. */
+/** Real 3D (React Three Fiber) on capable desktops; empty non-intrusive spacer while loading or without WebGL. */
 function HeroVisual({ scrollProgressRef }) {
-  const [use3d, setUse3d] = useState(false);
-  useEffect(() => {
-    setUse3d(!reduced() && webgl());
-  }, []);
-  const fb = <HeroScene />;
-  if (!use3d) return fb;
-  return <Boundary fallback={fb}><Suspense fallback={fb}><Scene3D scrollProgressRef={scrollProgressRef} /></Suspense></Boundary>;
+  const [use3d] = useState(() => (typeof window !== 'undefined' ? !reduced() && webgl() : false));
+  const emptyBox = <div className="relative mx-auto h-[240px] w-full max-w-[640px] sm:h-[380px] lg:h-[520px]" aria-hidden="true" />;
+  if (!use3d) return emptyBox;
+  return <Boundary fallback={emptyBox}><Suspense fallback={emptyBox}><Scene3D scrollProgressRef={scrollProgressRef} /></Suspense></Boundary>;
 }
 
 export function HeroV2() {

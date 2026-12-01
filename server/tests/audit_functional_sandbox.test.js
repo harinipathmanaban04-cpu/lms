@@ -12,7 +12,7 @@ import { config } from '../config/env.js';
 import { createApp } from '../app.js';
 import { User } from '../models/User.js';
 import { Course, Team } from '../models/Course.js';
-import { Video, VideoProgress, Quiz, QuizAttempt, Assignment, AssignmentSubmission, Certificate } from '../models/Learning.js';
+import { Video, VideoProgress, Quiz, QuizAttempt, Assignment, AssignmentSubmission, StudyMaterial, Certificate } from '../models/Learning.js';
 import { LiveClass, Attendance, Conversation, Message, Notification, ActivityLog } from '../models/Comms.js';
 import { signAccess, signMedia } from '../middleware/auth.js';
 import { uploadMaterial, uploadImage, uploadVideo, cleanup } from '../middleware/upload.js';
@@ -264,6 +264,7 @@ beforeEach(() => {
   jest.spyOn(User, 'findById').mockImplementation((id) =>
     mockQuery(USER_MAP.get(String(id)) || null)
   );
+  jest.spyOn(User, 'updateOne').mockResolvedValue({ acknowledged: true, modifiedCount: 1 });
 });
 
 afterEach(() => {
@@ -466,9 +467,7 @@ describe('3. Courses', () => {
     const sIds = await studentIdsOfCourse(COURSE1_ID);
     expect(sIds).toEqual([STUDENT1_ID]); // self-assigned trainer filtered out
 
-    jest.spyOn(Team, 'findOne').mockImplementation(() =>
-      mockQuery({ trainer: { _id: TRAINER1_ID, role: 'trainer', status: 'active' }, name: 'Alpha' })
-    );
+    jest.spyOn(Team, 'find').mockImplementation(() => mockQuery([{ trainer: { _id: TRAINER1_ID, role: 'trainer', status: 'active' }, students: [STUDENT1_ID], name: 'Alpha' }]));
     jest.spyOn(Course, 'find').mockImplementation(() => mockQuery([{ _id: COURSE1_ID }, { _id: COURSE2_ID }]));
     const cIds = await courseIdsOfStudent(STUDENT1_ID);
     expect(cIds).toEqual([COURSE1_ID, COURSE2_ID]);
@@ -484,13 +483,23 @@ describe('3. Courses', () => {
     courseDoc.populate = jest.fn().mockResolvedValue(courseDoc);
     jest.spyOn(Course, 'findById').mockImplementation(() => mockQuery(courseDoc));
     jest.spyOn(Team, 'find').mockImplementation((q) => {
-      if (String(q.trainer) === TRAINER1_ID) return mockQuery([{ students: [STUDENT1_ID] }]);
-      if (String(q.trainer) === TRAINER2_ID) return mockQuery([{ students: [STUDENT2_ID] }]);
+      const tIds = q?.trainer?.$in ? q.trainer.$in.map(String) : [String(q?.trainer)];
+      if (tIds.includes(TRAINER1_ID)) return mockQuery([{ students: [STUDENT1_ID] }]);
+      if (tIds.includes(TRAINER2_ID)) return mockQuery([{ students: [STUDENT2_ID] }]);
       return mockQuery([]);
     });
     jest.spyOn(Notification, 'insertMany').mockImplementation((docs) =>
       Promise.resolve(docs.map((d, i) => ({ ...d, _id: oidHex(900 + i), toJSON: () => d })))
     );
+    jest.spyOn(Video, 'updateMany').mockResolvedValue({ modifiedCount: 0 });
+    jest.spyOn(Quiz, 'updateMany').mockResolvedValue({ modifiedCount: 0 });
+    jest.spyOn(Assignment, 'updateMany').mockResolvedValue({ modifiedCount: 0 });
+    jest.spyOn(AssignmentSubmission, 'updateMany').mockResolvedValue({ modifiedCount: 0 });
+    jest.spyOn(StudyMaterial, 'updateMany').mockResolvedValue({ modifiedCount: 0 });
+    jest.spyOn(LiveClass, 'updateMany').mockResolvedValue({ modifiedCount: 0 });
+    jest.spyOn(VideoProgress, 'find').mockImplementation(() => mockQuery([]));
+    jest.spyOn(Certificate, 'find').mockImplementation(() => mockQuery([]));
+    jest.spyOn(User, 'find').mockImplementation(() => mockQuery([TRAINER2_USER]));
 
     const r = await dispatch(app, {
       method: 'PATCH',
@@ -560,9 +569,7 @@ describe('4. Trainer', () => {
 describe('5. Student', () => {
   test('weekly quiz with maxAttempts: 0 stays available after attempts', async () => {
     const sTok = signAccess(STUDENT1_USER);
-    jest.spyOn(Team, 'findOne').mockImplementation(() =>
-      mockQuery({ trainer: { _id: TRAINER1_ID, role: 'trainer', status: 'active' }, name: 'Alpha' })
-    );
+    jest.spyOn(Team, 'find').mockImplementation(() => mockQuery([{ trainer: { _id: TRAINER1_ID, role: 'trainer', status: 'active' }, students: [STUDENT1_ID], name: 'Alpha' }]));
     jest.spyOn(Course, 'find').mockImplementation(() => mockQuery([{ _id: COURSE1_ID, title: 'Solar' }]));
     jest.spyOn(Quiz, 'find').mockImplementation(() => mockQuery([{
       _id: QUIZ1_ID, kind: 'weekly', title: 'Unlimited Weekly', course: COURSE1_ID,
@@ -585,9 +592,7 @@ describe('5. Student', () => {
 
   test('safeFile omits internal key/provider on student assignment performance', async () => {
     const sTok = signAccess(STUDENT1_USER);
-    jest.spyOn(Team, 'findOne').mockImplementation(() =>
-      mockQuery({ trainer: { _id: TRAINER1_ID, role: 'trainer', status: 'active' }, name: 'Alpha' })
-    );
+    jest.spyOn(Team, 'find').mockImplementation(() => mockQuery([{ trainer: { _id: TRAINER1_ID, role: 'trainer', status: 'active' }, students: [STUDENT1_ID], name: 'Alpha' }]));
     jest.spyOn(Course, 'find').mockImplementation(() => mockQuery([{ _id: COURSE1_ID, title: 'Solar' }]));
     jest.spyOn(Assignment, 'find').mockImplementation(() => mockQuery([{
       _id: ASSIGN1_ID, title: 'A1', course: { _id: COURSE1_ID, title: 'Solar' }, status: 'published',
@@ -616,9 +621,7 @@ describe('5. Student', () => {
 
   test('GET /api/student/videos/:id returns completionRatio matching config.watchCompletionRatio', async () => {
     const sTok = signAccess(STUDENT1_USER);
-    jest.spyOn(Team, 'findOne').mockImplementation(() =>
-      mockQuery({ trainer: { _id: TRAINER1_ID, role: 'trainer', status: 'active' }, name: 'Alpha' })
-    );
+    jest.spyOn(Team, 'find').mockImplementation(() => mockQuery([{ trainer: { _id: TRAINER1_ID, role: 'trainer', status: 'active' }, students: [STUDENT1_ID], name: 'Alpha' }]));
     jest.spyOn(Course, 'find').mockImplementation(() => mockQuery([{ _id: COURSE1_ID, title: 'Solar' }]));
     jest.spyOn(Video, 'findById').mockImplementation(() => mockQuery({ _id: VIDEO1_ID, course: COURSE1_ID, status: 'published', title: 'V1', chapterTitle: 'C1', durationSec: 60 }));
     jest.spyOn(Video, 'find').mockImplementation(() => mockQuery([{ _id: VIDEO1_ID, course: COURSE1_ID, status: 'published', title: 'V1', chapterTitle: 'C1', durationSec: 60, sequence: 1 }]));
@@ -656,9 +659,7 @@ describe('6. Live Classes', () => {
 
   test('GET /api/live?course= filters strictly within student enrolled courses', async () => {
     const sTok = signAccess(STUDENT1_USER);
-    jest.spyOn(Team, 'findOne').mockImplementation(() =>
-      mockQuery({ trainer: { _id: TRAINER1_ID, role: 'trainer', status: 'active' }, name: 'Alpha' })
-    );
+    jest.spyOn(Team, 'find').mockImplementation(() => mockQuery([{ trainer: { _id: TRAINER1_ID, role: 'trainer', status: 'active' }, students: [STUDENT1_ID], name: 'Alpha' }]));
     jest.spyOn(Course, 'find').mockImplementation(() => mockQuery([{ _id: COURSE1_ID }]));
     const lcSpy = jest.spyOn(LiveClass, 'find').mockImplementation(() => mockQuery([]));
 
@@ -717,7 +718,7 @@ describe('7. Attendance', () => {
     const endsAt = new Date(Date.now() - 10000); // ended 10s ago, still inside 60m joinLate window
     const lc = { _id: LIVE1_ID, course: COURSE1_ID, trainer: TRAINER1_ID, title: 'LC', startsAt, endsAt, meetingLink: 'https://meet.jit.si/x', roomName: 'x', status: 'scheduled' };
     jest.spyOn(LiveClass, 'findById').mockImplementation(() => mockQuery(lc));
-    jest.spyOn(Team, 'findOne').mockImplementation(() => mockQuery({ trainer: { _id: TRAINER1_ID, role: 'trainer', status: 'active' }, name: 'Alpha' }));
+    jest.spyOn(Team, 'find').mockImplementation(() => mockQuery([{ trainer: { _id: TRAINER1_ID, role: 'trainer', status: 'active' }, students: [STUDENT1_ID], name: 'Alpha' }]));
     jest.spyOn(Course, 'find').mockImplementation(() => mockQuery([{ _id: COURSE1_ID }]));
     jest.spyOn(Attendance, 'findOne').mockImplementation(() => mockQuery(null));
     jest.spyOn(Attendance.prototype, 'save').mockImplementation(function () { return Promise.resolve(this); });
@@ -758,7 +759,7 @@ describe('7. Attendance', () => {
     const endsAt = new Date(Date.now() + 600000);
     const lc = { _id: LIVE1_ID, course: COURSE1_ID, trainer: TRAINER1_ID, title: 'Live', startsAt, endsAt, meetingLink: 'https://meet.jit.si/x', roomName: 'x', status: 'live' };
     jest.spyOn(LiveClass, 'findById').mockImplementation(() => mockQuery(lc));
-    jest.spyOn(Team, 'findOne').mockImplementation(() => mockQuery({ trainer: { _id: TRAINER1_ID, role: 'trainer', status: 'active' }, name: 'Alpha' }));
+    jest.spyOn(Team, 'find').mockImplementation(() => mockQuery([{ trainer: { _id: TRAINER1_ID, role: 'trainer', status: 'active' }, students: [STUDENT1_ID], name: 'Alpha' }]));
     jest.spyOn(Course, 'find').mockImplementation(() => mockQuery([{ _id: COURSE1_ID }]));
 
     let storedAtt = null;
@@ -869,7 +870,7 @@ describe('9. Progress', () => {
 
   test('recordHeartbeat blocks forged jump-to-end and completes when elapsed time suffices', async () => {
     jest.spyOn(Video, 'findById').mockImplementation(() => mockQuery({ _id: VIDEO1_ID, course: COURSE1_ID, trainer: TRAINER1_ID, status: 'published', durationSec: 10 }));
-    jest.spyOn(Team, 'findOne').mockImplementation(() => mockQuery({ trainer: { _id: TRAINER1_ID, role: 'trainer', status: 'active' }, name: 'Alpha' }));
+    jest.spyOn(Team, 'find').mockImplementation(() => mockQuery([{ trainer: { _id: TRAINER1_ID, role: 'trainer', status: 'active' }, students: [STUDENT1_ID], name: 'Alpha' }]));
     jest.spyOn(Course, 'find').mockImplementation(() => mockQuery([{ _id: COURSE1_ID }]));
     jest.spyOn(Video, 'find').mockImplementation(() => mockQuery([{ _id: VIDEO1_ID, course: COURSE1_ID, status: 'published', durationSec: 10, sequence: 1 }]));
     jest.spyOn(VideoProgress, 'find').mockImplementation(() => mockQuery([]));
@@ -924,7 +925,7 @@ describe('10. Quizzes', () => {
 
     jest.spyOn(QuizAttempt, 'findById').mockImplementation(() => mockQuery(attDoc));
     jest.spyOn(Quiz, 'findById').mockImplementation(() => mockQuery(qDoc));
-    jest.spyOn(Team, 'findOne').mockImplementation(() => mockQuery({ trainer: { _id: TRAINER1_ID, role: 'trainer', status: 'active' }, name: 'Alpha' }));
+    jest.spyOn(Team, 'find').mockImplementation(() => mockQuery([{ trainer: { _id: TRAINER1_ID, role: 'trainer', status: 'active' }, students: [STUDENT1_ID], name: 'Alpha' }]));
     jest.spyOn(Course, 'find').mockImplementation(() => mockQuery([{ _id: COURSE1_ID }]));
     jest.spyOn(QuizAttempt, 'countDocuments').mockResolvedValue(0);
     // Simulate race where another request already transitioned status to submitted -> findOneAndUpdate returns null
@@ -946,7 +947,7 @@ describe('10. Quizzes', () => {
       maxMarks: 8, passMarks: 4, maxAttempts: 5, randomizeQuestions: true, questions,
     });
     jest.spyOn(Quiz, 'findById').mockImplementation(() => mockQuery(qDoc));
-    jest.spyOn(Team, 'findOne').mockImplementation(() => mockQuery({ trainer: { _id: TRAINER1_ID, role: 'trainer', status: 'active' }, name: 'Alpha' }));
+    jest.spyOn(Team, 'find').mockImplementation(() => mockQuery([{ trainer: { _id: TRAINER1_ID, role: 'trainer', status: 'active' }, students: [STUDENT1_ID], name: 'Alpha' }]));
     jest.spyOn(Course, 'find').mockImplementation(() => mockQuery([{ _id: COURSE1_ID }]));
     jest.spyOn(QuizAttempt, 'findOne').mockImplementation(() => mockQuery(null));
     jest.spyOn(QuizAttempt, 'find').mockImplementation(() => mockQuery([]));
@@ -976,7 +977,7 @@ describe('11. Assignments', () => {
 
   test('student submit enforces deadline, allowResubmission, allowedFormats, safe URL, and no draft-revert', async () => {
     const sTok = signAccess(STUDENT1_USER);
-    jest.spyOn(Team, 'findOne').mockImplementation(() => mockQuery({ trainer: { _id: TRAINER1_ID, role: 'trainer', status: 'active' }, name: 'Alpha' }));
+    jest.spyOn(Team, 'find').mockImplementation(() => mockQuery([{ trainer: { _id: TRAINER1_ID, role: 'trainer', status: 'active' }, students: [STUDENT1_ID], name: 'Alpha' }]));
     jest.spyOn(Course, 'find').mockImplementation(() => mockQuery([{ _id: COURSE1_ID }]));
 
     // 1. Disallowed format + javascript URL
@@ -1030,7 +1031,7 @@ describe('11. Assignments', () => {
 
   test('reference-file download enforces targetType students IDOR check (403)', async () => {
     const sTok = signAccess(STUDENT1_USER);
-    jest.spyOn(Team, 'findOne').mockImplementation(() => mockQuery({ trainer: { _id: TRAINER1_ID, role: 'trainer', status: 'active' }, name: 'Alpha' }));
+    jest.spyOn(Team, 'find').mockImplementation(() => mockQuery([{ trainer: { _id: TRAINER1_ID, role: 'trainer', status: 'active' }, students: [STUDENT1_ID], name: 'Alpha' }]));
     jest.spyOn(Course, 'find').mockImplementation(() => mockQuery([{ _id: COURSE1_ID }]));
     jest.spyOn(Assignment, 'findById').mockImplementation(() => mockQuery({
       _id: ASSIGN1_ID, course: COURSE1_ID, trainer: TRAINER1_ID, status: 'published',

@@ -8,6 +8,7 @@ import { uploadVideo, cleanup } from '../middleware/upload.js';
 import { asyncHandler, validate, ApiError, mustId, escapeRegex, pct } from '../utils/http.js';
 import { assertTrainerOwnsCourse, assertTrainerCanUploadToCourse, studentIdsOfCourse } from '../services/access.js';
 import { persistFile, deleteStored, sendStored, checkStoredExists } from '../services/storage.js';
+import { repairPublishedVideos } from '../services/videoRepair.js';
 import { queueVideoQuiz, queueVideoTranscript } from '../services/quizJob.js';
 import { geminiConfigured, geminiMimeFor } from '../services/gemini.js';
 import { assertStudentCanUseVideo } from '../services/learning.js';
@@ -43,7 +44,20 @@ export const questionSchema = z.object({
   }
 });
 
+async function assertVideoFileReady(video) {
+  if (!video.file?.key) {
+    throw new ApiError(422, 'Video file is missing from storage and cannot be published.');
+  }
+  if (video.file.provider === 'r2' || process.env.NODE_ENV !== 'test') {
+    const check = await checkStoredExists(video.file);
+    if (!check.ok) {
+      throw new ApiError(check.reason === 'storage_unconfigured' ? 503 : 422, check.message || 'Video file is missing from storage.');
+    }
+  }
+}
+
 export async function publishVideoOnly(trainer, video) {
+  await assertVideoFileReady(video);
   const first = video.status !== 'published';
   video.status = 'published';
   video.publishedAt = video.publishedAt || new Date();
@@ -60,6 +74,7 @@ export async function publishVideoOnly(trainer, video) {
 }
 
 export async function publishVideoQuiz(trainer, video) {
+  await assertVideoFileReady(video);
   const quiz = await Quiz.findOne({ video: video._id });
   if (!quiz) {
     if (video.quizStatus === 'generating') throw new ApiError(409, 'Quiz generation is still running');
@@ -179,6 +194,9 @@ trainerVideos.post('/', (req, res, next) => uploadVideo(req, res, next), asyncHa
     await assertTrainerCanUploadToCourse(req.user, mustId(meta.courseId, 'course ID'));
     const last = await Video.findOne({ course: meta.courseId }).sort({ sequence: -1 }).select('sequence');
     const stored = await persistFile(file, { kind: 'video', keepTemp: false, courseId: meta.courseId });
+    if (!stored?.key) {
+      throw new ApiError(502, 'Video upload failed: storage key was not returned.');
+    }
     const video = await Video.create({
       course: meta.courseId,
       trainer: req.user._id,
@@ -367,6 +385,13 @@ adminVideos.get('/', asyncHandler(async (req, res) => {
       watchedStudents: p?.watched || 0,
     };
   }) });
+}));
+
+adminVideos.post('/repair', asyncHandler(async (req, res) => {
+  const checkStorage = req.query.checkStorage !== '0';
+  const result = await repairPublishedVideos({ checkStorage });
+  await logActivity(req.user, 'video_repair', { entity: 'video', detail: `Checked ${result.checked} published videos; repaired ${result.repairedMetadata}, unpublished ${result.unpublishedMissingFile.length} broken` });
+  res.json(result);
 }));
 
 adminVideos.get('/:id/preview', asyncHandler(async (req, res) => {

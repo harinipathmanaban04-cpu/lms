@@ -9,8 +9,14 @@ import { round, pct } from '../utils/http.js';
 export async function studentMetrics(studentIds, { courseIds = null } = {}) {
   const ids = studentIds.map(String);
   const teams = await Team.find({ students: { $in: ids } }).select('trainer students name');
-  const teamOf = new Map();
-  teams.forEach((t) => t.students.forEach((s) => teamOf.set(String(s), t)));
+  const teamsOf = new Map();
+  teams.forEach((t) => {
+    (t.students || []).forEach((s) => {
+      const sid = String(s);
+      if (!teamsOf.has(sid)) teamsOf.set(sid, []);
+      teamsOf.get(sid).push(t);
+    });
+  });
   const trainerIds = [...new Set(teams.map((t) => String(t.trainer)).filter(Boolean))];
   const courseFilter = { $or: [{ trainers: { $in: trainerIds } }, { trainer: { $in: trainerIds } }], status: 'active' };
   if (courseIds) courseFilter._id = { $in: courseIds };
@@ -26,8 +32,12 @@ export async function studentMetrics(studentIds, { courseIds = null } = {}) {
   videos.forEach((v) => (videosByCourse.get(String(v.course)) || videosByCourse.set(String(v.course), []).get(String(v.course))).push(v));
   const result = new Map();
   for (const sid of ids) {
-    const team = teamOf.get(sid);
-    const myCourses = team ? courses.filter((c) => courseTrainerIds(c).includes(String(team.trainer))) : [];
+    const studentTeams = teamsOf.get(sid) || [];
+    const team = studentTeams[0] || null;
+    const myTrainerIds = new Set(studentTeams.map((t) => String(t.trainer)).filter(Boolean));
+    const myCourses = myTrainerIds.size
+      ? courses.filter((c) => courseTrainerIds(c).some((tid) => myTrainerIds.has(tid)))
+      : [];
     const rows = myCourses.map((c) => {
       const vids = videosByCourse.get(String(c._id)) || [];
       // AUDIT FIX: Scope VideoProgress to currently published videos so unpublished videos cannot push completion > 100%

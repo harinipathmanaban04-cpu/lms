@@ -31,7 +31,7 @@ import {
   Select,
 } from '../../components/ui.jsx';
 import { ActivityFeed } from '../admin/Dashboard.jsx';
-import { fmtDateTime, timeAgo } from '../../utils/format.js';
+import { fmtDateTime, timeAgo, istDayStart, istDayEnd } from '../../utils/format.js';
 
 const PIE = ['#078F91', '#16B5AA', '#FF704B', '#704181'];
 
@@ -59,10 +59,12 @@ export default function TrainerDashboard() {
 
   const filteredUpcoming = useMemo(() => {
     if (!data?.upcoming) return [];
+    const fromD = istDayStart(f.from);
+    const toD = istDayEnd(f.to);
     return data.upcoming.filter((c) => {
       if (f.course && String(c.course?._id) !== String(f.course)) return false;
-      if (f.from && new Date(c.startsAt) < new Date(f.from)) return false;
-      if (f.to && new Date(c.startsAt) > new Date(`${f.to}T23:59:59`)) return false;
+      if (fromD && new Date(c.startsAt) < fromD) return false;
+      if (toD && new Date(c.startsAt) > toD) return false;
       return true;
     });
   }, [data?.upcoming, f.course, f.from, f.to]);
@@ -81,9 +83,11 @@ export default function TrainerDashboard() {
 
   const filteredActivities = useMemo(() => {
     if (!data?.recentActivities) return [];
+    const fromD = istDayStart(f.from);
+    const toD = istDayEnd(f.to);
     return data.recentActivities.filter((a) => {
-      if (f.from && new Date(a.at) < new Date(f.from)) return false;
-      if (f.to && new Date(a.at) > new Date(`${f.to}T23:59:59`)) return false;
+      if (fromD && new Date(a.at) < fromD) return false;
+      if (toD && new Date(a.at) > toD) return false;
       return true;
     });
   }, [data?.recentActivities, f.from, f.to]);

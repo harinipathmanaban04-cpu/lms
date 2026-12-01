@@ -10,6 +10,7 @@ import { useApi } from '../../hooks/useApi.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { EmptyState, PageHeader, PageLoader, SectionCard, Select, Spinner, StatCard, cx } from '../../components/ui.jsx';
 import ReportPreviewModal from '../../components/ReportPreviewModal.jsx';
+import { istDateKey } from '../../utils/format.js';
 
 const CATEGORIES = [
   { id: 'overview', label: 'Overview Report', icon: FileBarChart, filters: ['from', 'role'] },
@@ -26,7 +27,7 @@ const CATEGORIES = [
   { id: 'activity', label: 'System Audit Log', icon: History, filters: ['from', 'role', 'action', 'status', 'q'] },
 ];
 
-const isoDay = (d) => d.toISOString().slice(0, 10);
+const isoDay = (d) => istDateKey(d);
 
 function presetRange(preset) {
   const now = new Date();

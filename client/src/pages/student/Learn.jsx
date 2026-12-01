@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Play, Pause, Volume2, VolumeX, Maximize, Minimize, Lock, CheckCircle2, PlayCircle, ClipboardCheck, RotateCcw, ArrowRight, Trophy, XCircle, ShieldCheck, Clock } from 'lucide-react';
-import { api, mediaUrl } from '../../services/api.js';
+import { api, mediaUrl, session } from '../../services/api.js';
 import { useApi, useSocketEvent } from '../../hooks/useApi.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { Avatar, Badge, Modal, PageLoader, ErrorState, ProgressBar, Spinner, StatusBadge, SectionCard, cx } from '../../components/ui.jsx';
@@ -22,6 +22,8 @@ function LessonPlayer({ video, progress, onWatched, onProgress }) {
   const [full, setFull] = useState(false);
   const [err, setErr] = useState('');
   const [ready, setReady] = useState(false);
+  const [streamKey, setStreamKey] = useState(0);
+  const retriedStream = useRef(false);
   const maxRef = useRef(progress.maxPosition || 0);
   const lastT = useRef(0);
   const completed = useRef(progress.watchCompleted);
@@ -70,15 +72,40 @@ function LessonPlayer({ video, progress, onWatched, onProgress }) {
   const toggleFull = () => { if (document.fullscreenElement) document.exitFullscreen(); else wrap.current?.requestFullscreen?.(); };
   const pctWatched = total ? (Math.min(maxPos, total) / total) * 100 : 0;
 
+  const srcUrl = useMemo(() => {
+    const base = mediaUrl(video.streamUrl);
+    if (!streamKey) return base;
+    return `${base}${base.includes('?') ? '&' : '?'}r=${streamKey}`;
+  }, [video.streamUrl, streamKey]);
+
+  const handleVideoError = async () => {
+    if (!retriedStream.current) {
+      retriedStream.current = true;
+      try {
+        const res = await api.get('/auth/me', null, { silent: true });
+        if (res?.mediaToken) {
+          session.setMedia(res.mediaToken);
+          setErr('');
+          setReady(false);
+          setStreamKey((k) => k + 1);
+          return;
+        }
+      } catch {
+        // Fall through to user-facing playback error
+      }
+    }
+    setErr('This video could not be played. Please refresh or contact your trainer.');
+  };
+
   return (
     <div ref={wrap} tabIndex={0} onKeyDown={onKey} className={cx('relative bg-black group select-none outline-none', full ? 'h-[100dvh] w-full' : 'rounded-2xl overflow-hidden aspect-video shadow-pop')}>
-      <video ref={vref} src={mediaUrl(video.streamUrl)} className="w-full h-full bg-black" playsInline preload="metadata" disablePictureInPicture controlsList="nodownload noplaybackrate noremoteplayback" onContextMenu={(e) => e.preventDefault()} onClick={toggle}
+      <video ref={vref} src={srcUrl} className="w-full h-full bg-black" playsInline preload="metadata" disablePictureInPicture controlsList="nodownload noplaybackrate noremoteplayback" onContextMenu={(e) => e.preventDefault()} onClick={toggle}
         onLoadedMetadata={(e) => { const v = e.currentTarget; setDur(Math.round(v.duration) || video.durationSec); const start = Math.min(progress.lastPosition || 0, progress.maxPosition || 0); if (start > 1) v.currentTime = start; setReady(true); }}
         onPlay={() => { setPlaying(true); beat(false); }} onPause={() => { setPlaying(false); beat(true); }}
         onTimeUpdate={(e) => { const t = e.currentTarget.currentTime; setCur(t); if (t - lastT.current >= 0 && t - lastT.current < 1.5 && !e.currentTarget.paused) { if (t > maxRef.current) { maxRef.current = t; setMaxPos(t); } } lastT.current = t; }}
         onSeeking={(e) => { const v = e.currentTarget; if (v.currentTime > allowed() + 1.5) v.currentTime = allowed(); }}
         onRateChange={(e) => { if (e.currentTarget.playbackRate !== 1) e.currentTarget.playbackRate = 1; }}
-        onEnded={() => { setPlaying(false); beat(true); }} onError={() => setErr('This video could not be played. Please refresh or contact your trainer.')} />
+        onEnded={() => { setPlaying(false); beat(true); }} onError={handleVideoError} />
       {!ready && !err && <div className="absolute inset-0 grid place-items-center bg-black/60"><Spinner className="h-9 w-9 !text-white" /></div>}
       {err && <div className="absolute inset-0 grid place-items-center bg-black/80 text-white text-center p-6 text-sm">{err}</div>}
       {!playing && ready && !err && <button onClick={toggle} className="absolute inset-0 grid place-items-center" aria-label="Play"><span className="h-20 w-20 rounded-full bg-gradient-to-r from-[#078F91] to-[#FF704B] text-white grid place-items-center shadow-md hover:scale-105 transition"><Play className="h-9 w-9 ml-1" fill="currentColor" /></span></button>}

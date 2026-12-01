@@ -1,6 +1,55 @@
-export const fmtDate = (d, opts) => (d ? new Date(d).toLocaleDateString('en-IN', opts || { day: 'numeric', month: 'short', year: 'numeric' }) : '—');
-export const fmtTime = (d) => (d ? new Date(d).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : '—');
-export const fmtDateTime = (d) => (d ? `${fmtDate(d)}, ${fmtTime(d)}` : '—');
+export const IST_TIMEZONE = 'Asia/Kolkata';
+
+const dateFmtCache = new Map();
+function getDateFmt(opts) {
+  const key = JSON.stringify(opts);
+  if (!dateFmtCache.has(key)) {
+    dateFmtCache.set(key, new Intl.DateTimeFormat('en-IN', { timeZone: IST_TIMEZONE, ...opts }));
+  }
+  return dateFmtCache.get(key);
+}
+
+const istTimeFmt = new Intl.DateTimeFormat('en-IN', {
+  timeZone: IST_TIMEZONE,
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: true,
+});
+
+const istDateKeyFmt = new Intl.DateTimeFormat('en-CA', {
+  timeZone: IST_TIMEZONE,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+export const fmtDate = (d, opts) => {
+  if (!d) return '—';
+  const dt = new Date(d);
+  if (Number.isNaN(dt.getTime())) return '—';
+  return getDateFmt(opts || { day: 'numeric', month: 'short', year: 'numeric' }).format(dt);
+};
+
+export const fmtTime = (d) => {
+  if (!d) return '—';
+  const dt = new Date(d);
+  if (Number.isNaN(dt.getTime())) return '—';
+  return istTimeFmt.format(dt);
+};
+
+export const fmtDateTime = (d) => {
+  if (!d) return '—';
+  const dt = new Date(d);
+  if (Number.isNaN(dt.getTime())) return '—';
+  return `${fmtDate(dt)}, ${fmtTime(dt)}`;
+};
+
+export const istDateKey = (d = new Date()) => {
+  const dt = d instanceof Date ? d : new Date(d);
+  return Number.isNaN(dt.getTime()) ? '' : istDateKeyFmt.format(dt);
+};
+export const istDayStart = (dateStr) => (dateStr ? new Date(`${dateStr}T00:00:00.000+05:30`) : null);
+export const istDayEnd = (dateStr) => (dateStr ? new Date(`${dateStr}T23:59:59.999+05:30`) : null);
 export function timeAgo(d) {
   if (!d) return 'Never';
   const s = Math.max(0, (Date.now() - new Date(d).getTime()) / 1000);

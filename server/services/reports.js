@@ -9,10 +9,11 @@ import { studentMetrics } from './metrics.js';
 import { studentIdsOfCourse } from './access.js';
 import { round, pct, escapeRegex } from '../utils/http.js';
 import { buildXlsx } from '../utils/xlsx.js';
+import { IST_TIMEZONE, formatIST, istDateKey, istDayStart, istDayEnd, istDateRange } from '../utils/datetime.js';
 
 const LOGO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'assets', 'logo.png');
-const dt = (d) => (d ? new Date(d).toISOString().slice(0, 16).replace('T', ' ') : '');
-const range = (f, field) => (f.from || f.to ? { [field]: { ...(f.from ? { $gte: new Date(f.from) } : {}), ...(f.to ? { $lte: new Date(new Date(f.to).getTime() + 86399999) } : {}) } } : {});
+const dt = (d) => formatIST(d);
+const range = (f, field) => istDateRange(f, field);
 
 async function studentsInScope(f) {
   let ids = (await User.find({ role: 'student', ...(f.student ? { _id: f.student } : {}) }).select('_id')).map((u) => String(u._id));
@@ -25,10 +26,8 @@ async function studentsInScope(f) {
 }
 
 export async function getReportsSummary(f = {}) {
-  const endDay = f.to ? new Date(f.to) : new Date();
-  endDay.setHours(23, 59, 59, 999);
-  const startDay = f.from ? new Date(f.from) : new Date(endDay.getTime() - 13 * 86400000);
-  startDay.setHours(0, 0, 0, 0);
+  const endDay = f.to ? (istDayEnd(f.to) || istDayEnd(new Date())) : istDayEnd(new Date());
+  const startDay = f.from ? (istDayStart(f.from) || istDayStart(new Date(endDay.getTime() - 13 * 86400000))) : istDayStart(new Date(endDay.getTime() - 13 * 86400000));
 
   const actFilter = {
     at: { $gte: startDay, $lte: endDay },
@@ -67,7 +66,7 @@ export async function getReportsSummary(f = {}) {
     ]),
     ActivityLog.aggregate([
       { $match: actFilter },
-      { $group: { _id: { $dateToString: { format: '%Y-%m-%d', date: '$at' } }, count: { $sum: 1 } } },
+      { $group: { _id: { $dateToString: { format: '%Y-%m-%d', date: '$at', timezone: IST_TIMEZONE } }, count: { $sum: 1 } } },
       { $sort: { _id: 1 } },
     ]),
     ActivityLog.distinct('action'),
@@ -86,15 +85,15 @@ export async function getReportsSummary(f = {}) {
     totalCompletedCourses += (m.courses || []).filter((c) => c.status === 'completed').length;
   }
 
-  // Fill every calendar day in range so the trend chart has no missing date gaps
+  // Fill every calendar day in range (IST) so the trend chart has no missing date gaps
   const trendMap = new Map(activityTrend.map((d) => [d._id, d.count]));
   const filledTrend = [];
-  const totalDays = Math.min(90, Math.max(1, Math.round((endDay - startDay) / 86400000) + 1));
+  const totalDays = Math.min(90, Math.max(1, Math.round((endDay - startDay) / 86400000)));
   const cursor = new Date(endDay.getTime() - (totalDays - 1) * 86400000);
   for (let i = 0; i < totalDays; i++) {
-    const dStr = cursor.toISOString().slice(0, 10);
+    const dStr = istDateKey(cursor);
     filledTrend.push({ date: dStr, count: trendMap.get(dStr) || 0 });
-    cursor.setDate(cursor.getDate() + 1);
+    cursor.setTime(cursor.getTime() + 86400000);
   }
 
   const roleOrder = ['admin', 'trainer', 'student', 'system'];
@@ -132,7 +131,7 @@ export async function getReportsSummary(f = {}) {
 
 export const REPORTS = {
   overview: async (f) => {
-    const s = await getReportsSummary();
+    const s = await getReportsSummary(f);
     const c = s.cards;
     const actCount = await ActivityLog.countDocuments({ ...range(f, 'at'), ...(f.role ? { role: f.role } : {}) });
     const rows = [
@@ -233,7 +232,7 @@ export const REPORTS = {
         email: t.email,
         status: t.status,
         courses: courses.length,
-        students: teams.reduce((s, x) => s + x.students.length, 0),
+        students: new Set(teams.flatMap((x) => (x.students || []).map(String))).size,
         videos: videos.length,
         publishedVideos: videos.filter((v) => v.status === 'published').length,
         publishedQuizzes: quizzes,
@@ -353,6 +352,7 @@ export const REPORTS = {
           score: `${a.marks}/${a.maxMarks} (${a.percentage}%)`,
           result: resLabel,
           date: dt(a.submittedAt),
+          _ts: a.submittedAt ? new Date(a.submittedAt).getTime() : 0,
         });
       });
 
@@ -361,6 +361,7 @@ export const REPORTS = {
       .forEach((s) => {
         const resLabel = s.status || 'submitted';
         if (f.status && resLabel.toLowerCase() !== f.status.toLowerCase()) return;
+        const tsVal = s.submittedAt || s.createdAt;
         rows.push({
           type: 'assignment',
           title: s.assignment?.title || 'Assignment',
@@ -368,11 +369,13 @@ export const REPORTS = {
           student: s.student?.name || '',
           score: s.marks != null ? `${s.marks}/${s.assignment?.maxMarks || 100}` : 'Pending review',
           result: resLabel,
-          date: dt(s.submittedAt || s.createdAt),
+          date: dt(tsVal),
+          _ts: tsVal ? new Date(tsVal).getTime() : 0,
         });
       });
 
-    rows.sort((a, b) => b.date.localeCompare(a.date));
+    rows.sort((a, b) => b._ts - a._ts);
+    rows.forEach((r) => { delete r._ts; });
     return {
       title: 'Quiz & Assignment Report',
       columns: [['type', 'Type'], ['title', 'Title'], ['course', 'Course'], ['student', 'Student'], ['score', 'Score'], ['result', 'Status / Result'], ['date', 'Submitted']],
@@ -383,11 +386,11 @@ export const REPORTS = {
   weekly: async (f) => {
     const filter = { kind: f.kind === 'video' ? 'video' : 'weekly', status: 'submitted', ...range(f, 'submittedAt'), ...(f.course ? { course: f.course } : {}), ...(f.student ? { student: f.student } : {}) };
     if (f.trainer && !f.course) {
-      const trainerCourses = await Course.find({ trainer: f.trainer }).select('_id').lean();
+      const trainerCourses = await Course.find(courseQueryForTrainer(f.trainer)).select('_id').lean();
       filter.course = { $in: trainerCourses.map((c) => c._id) };
     }
-    const attempts = await QuizAttempt.find(filter).populate('student', 'name').populate('quiz', 'title week trainer').populate('course', 'title trainer').sort({ submittedAt: -1 }).limit(5000).lean();
-    const rows = attempts.filter((a) => !f.trainer || String(a.course?.trainer) === String(f.trainer)).map((a) => ({ quiz: a.quiz?.title, week: a.quiz?.week ?? '', course: a.course?.title, student: a.student?.name, attempt: a.attemptNo, correct: a.correct, incorrect: a.incorrect, marks: `${a.marks}/${a.maxMarks}`, percentage: `${a.percentage}%`, result: a.passed ? 'Passed' : 'Failed', date: dt(a.submittedAt) }));
+    const attempts = await QuizAttempt.find(filter).populate('student', 'name').populate('quiz', 'title week trainer').populate('course', 'title trainer trainers').sort({ submittedAt: -1 }).limit(5000).lean();
+    const rows = attempts.filter((a) => !f.trainer || courseTrainerIds(a.course).includes(String(f.trainer))).map((a) => ({ quiz: a.quiz?.title, week: a.quiz?.week ?? '', course: a.course?.title, student: a.student?.name, attempt: a.attemptNo, correct: a.correct, incorrect: a.incorrect, marks: `${a.marks}/${a.maxMarks}`, percentage: `${a.percentage}%`, result: a.passed ? 'Passed' : 'Failed', date: dt(a.submittedAt) }));
     return { title: f.kind === 'video' ? 'Video Quiz Report' : 'Weekly Quiz Report', columns: [['quiz', 'Quiz'], ['week', 'Week'], ['course', 'Course'], ['student', 'Student'], ['attempt', 'Attempt'], ['correct', 'Correct'], ['incorrect', 'Incorrect'], ['marks', 'Marks'], ['percentage', '%'], ['result', 'Result'], ['date', 'Date']], rows };
   },
 
@@ -462,13 +465,13 @@ export const REPORTS = {
     };
     const certs = await Certificate.find(filter)
       .populate('student', 'name email')
-      .populate('course', 'title trainer')
+      .populate('course', 'title trainer trainers')
       .populate('issuedBy', 'name')
       .sort({ issuedAt: -1 })
       .limit(2000)
       .lean();
     const rows = certs
-      .filter((c) => !f.trainer || String(c.course?.trainer) === String(f.trainer))
+      .filter((c) => !f.trainer || courseTrainerIds(c.course).includes(String(f.trainer)))
       .map((c) => ({
         certificateNo: c.certificateNo,
         student: c.student?.name || '',
@@ -519,9 +522,11 @@ export const REPORTS = {
         read: n.readCount,
         unread: Math.max(0, n.sentCount - n.readCount),
         timestamp: dt(n.sentAt),
+        _ts: n.sentAt ? new Date(n.sentAt).getTime() : 0,
       });
     });
     convs.forEach((c) => {
+      const tsVal = c.lastMessage?.at || c.updatedAt;
       rows.push({
         channel: 'Chat metadata',
         subject: c.course?.title || 'Direct mentoring chat',
@@ -529,10 +534,12 @@ export const REPORTS = {
         delivered: c.lastMessage?.at ? 1 : 0,
         read: (c.unreadTrainer === 0 && c.unreadStudent === 0) ? 1 : 0,
         unread: (c.unreadTrainer || 0) + (c.unreadStudent || 0),
-        timestamp: dt(c.lastMessage?.at || c.updatedAt),
+        timestamp: dt(tsVal),
+        _ts: tsVal ? new Date(tsVal).getTime() : 0,
       });
     });
-    rows.sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+    rows.sort((a, b) => b._ts - a._ts);
+    rows.forEach((r) => { delete r._ts; });
     return {
       title: 'Communication & Notification Report',
       columns: [['channel', 'Channel'], ['subject', 'Topic / Title'], ['participants', 'Participants / Audience'], ['delivered', 'Delivered'], ['read', 'Read'], ['unread', 'Unread'], ['timestamp', 'Last activity']],
@@ -575,7 +582,7 @@ function drawReportSection(doc, r, meta, { startOnNewPage = false } = {}) {
     try { doc.image(LOGO, 30, 22, { fit: [52, 30] }); } catch { /* logo optional */ }
     doc.fillColor('#103D4B').font('Helvetica-Bold').fontSize(10).text('Eco Friendly Tech Solutions', 90, 22);
     doc.fillColor('#078F91').font('Helvetica-Bold').fontSize(14).text(r.title, 90, 35);
-    doc.fillColor('#64748b').font('Helvetica').fontSize(8).text(`Generated: ${new Date().toLocaleString('en-IN')}  •  ${r.rows.length} rows  •  ${filterNote}`, 90, 53);
+    doc.fillColor('#64748b').font('Helvetica').fontSize(8).text(`Generated: ${formatIST(new Date())}  •  ${r.rows.length} rows  •  ${filterNote}`, 90, 53);
     const y = 74;
     doc.rect(30, y, W, 18).fill('#078F91');
     doc.fillColor('#fff').font('Helvetica-Bold').fontSize(7.5);

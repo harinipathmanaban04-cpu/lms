@@ -28,7 +28,7 @@ router.get('/dashboard', asyncHandler(async (req, res) => {
     studentMetrics(studentIds),
   ]);
   const recentMessages = await Message.find({ conversation: { $in: convs.map((c) => c._id) }, senderRole: 'student' }).sort({ createdAt: -1 }).limit(5).populate('sender', 'name avatar').lean();
-  const activities = await ActivityLog.find({ user: { $in: studentIds }, action: { $in: ['quiz_submit', 'live_join', 'login'] } }).sort({ at: -1 }).limit(8).lean();
+  const activities = await ActivityLog.find({ user: { $in: studentIds }, action: { $in: ['quiz_submit', 'live_join', 'live_class_join', 'assignment_submit', 'login'] } }).sort({ at: -1 }).limit(8).lean();
   // AUDIT FIX: Derive completedLessons from studentMetrics so unpublished videos and unassigned students are excluded
   const completedLessons = [...metrics.values()].reduce((s, m) => s + m.overall.completedVideos, 0);
   res.json({
