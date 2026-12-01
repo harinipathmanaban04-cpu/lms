@@ -60,18 +60,24 @@ export const config = {
 export const cloudinaryEnabled = () => Boolean(config.cloudinary.name && config.cloudinary.key && config.cloudinary.secret);
 export const r2Enabled = () => Boolean(config.r2.accessKeyId && config.r2.secretAccessKey && config.r2.bucketName && config.r2.endpoint);
 
+const PROD_FRONTEND_ORIGINS = [
+  'https://lms-1-hv75.onrender.com',
+  'https://learninghub.eco-friendly.tech',
+];
+
 export function corsOrigins() {
   const raw = [process.env.CLIENT_URL, process.env.FRONTEND_URL, config.clientUrl]
     .filter(Boolean)
     .join(',');
-  const configured = [...new Set(
-    raw
+  const configured = [...new Set([
+    ...raw
       .split(',')
       .map((s) => s.trim().replace(/\/+$/, ''))
-      .filter(Boolean)
-  )];
+      .filter(Boolean),
+    ...PROD_FRONTEND_ORIGINS,
+  ])];
   return config.isProd
-    ? [...configured, /^https:\/\/[a-z0-9-]+(?:--[a-z0-9-]+)*\.(vercel\.app|netlify\.app|onrender\.com)$/]
+    ? configured
     : [...configured, /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/];
 }
 

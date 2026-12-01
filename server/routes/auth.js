@@ -38,12 +38,15 @@ router.post('/login', loginLimiter, validate(loginSchema), asyncHandler(async (r
   const { email, password, portal } = req.body;
   const user = await User.findOne({ email }).select('+passwordHash');
   const ok = user && (await user.verifyPassword(password));
+  const origin = req.get('origin') || 'same-origin';
   if (!user || !ok || (portal && user.role !== portal)) {
     const reason = user && ok && portal && user.role !== portal ? `wrong portal (${portal})` : 'invalid credentials';
+    if (!config.isTest) console.warn('[auth/login] failed', { origin, reason, status: 401 });
     await logActivity(null, 'login_failed', { detail: `login failed (${reason}): ${email}`, ip: req.ip });
     throw new ApiError(401, 'Invalid email or password');
   }
   if (user.status !== 'active') {
+    if (!config.isTest) console.warn('[auth/login] blocked', { origin, role: user.role, status: 403 });
     await logActivity(user, 'login_blocked', { detail: 'inactive account', ip: req.ip });
     throw new ApiError(403, 'Your account is inactive. Please contact the administrator.', 'ACCOUNT_INACTIVE');
   }
@@ -61,6 +64,7 @@ router.post('/login', loginLimiter, validate(loginSchema), asyncHandler(async (r
   user.lastActivityAt = now;
   await user.save();
   await logActivity(user, 'login', { detail: `Signed in as ${user.role}`, ip: req.ip });
+  if (!config.isTest) console.info('[auth/login] success', { origin, role: user.role, status: 200 });
   res.json({ token: signAccess(user), mediaToken: signMedia(user), user: await publicUser(user) });
 }));
 
