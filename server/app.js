@@ -49,6 +49,9 @@ export function createApp() {
   // Only public images (avatars, course covers) are served statically; everything else goes through authorised routes.
   app.use('/uploads/public', express.static(PUBLIC_DIR, { maxAge: '7d', index: false, dotfiles: 'deny' }));
 
+  // Avoid noisy 404s when browsers automatically probe /favicon.ico on the API origin
+  app.get('/favicon.ico', (_req, res) => res.status(204).end());
+
   app.get('/api/health', (_req, res) =>
     res.json({
       ok: true,

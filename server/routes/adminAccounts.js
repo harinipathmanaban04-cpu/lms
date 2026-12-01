@@ -13,9 +13,19 @@ import { emitToUser, emitToUsers } from '../services/realtime.js';
 import { disconnectUser, isOnline } from '../sockets/index.js';
 import { deleteStored } from '../services/storage.js';
 import { deleteTrainerSafely, getTrainerDeletionImpact } from '../services/trainerDeletion.js';
+import { runInTransaction } from '../utils/tx.js';
 
 const router = Router();
 router.use(authenticate, requireRole('admin'));
+
+const deletingUsers = new Set();
+
+function assertManageableAccount(user, reqUser) {
+  if (!user) throw new ApiError(404, 'Account not found or already deleted', 'ACCOUNT_NOT_FOUND');
+  if (user.role === 'admin' || String(user._id) === String(reqUser?._id)) {
+    throw new ApiError(403, 'Administrative and system accounts cannot be modified or deleted', 'PROTECTED_ACCOUNT');
+  }
+}
 
 export const generatePassword = () => {
   const pick = (s) => s[crypto.randomInt(0, s.length)];
@@ -104,7 +114,11 @@ router.post('/:id/reset-password', asyncHandler(async (req, res) => {
 
 router.patch('/:id/status', validate(z.object({ status: z.enum(['active', 'inactive']) })), asyncHandler(async (req, res) => {
   const user = await User.findById(mustId(req.params.id));
-  if (!user || user.role === 'admin') throw new ApiError(404, 'Account not found');
+  assertManageableAccount(user, req.user);
+  if (user.status === req.body.status) {
+    if (user.status === 'inactive') disconnectUser(String(user._id));
+    return res.json({ user: user.toJSON(), unchanged: true });
+  }
   user.status = req.body.status;
   await user.save();
   if (user.status === 'inactive') {
@@ -117,51 +131,89 @@ router.patch('/:id/status', validate(z.object({ status: z.enum(['active', 'inact
 
 router.get('/:id/deletion-impact', asyncHandler(async (req, res) => {
   const user = await User.findById(mustId(req.params.id));
-  if (!user || user.role === 'admin') throw new ApiError(404, 'Account not found');
+  assertManageableAccount(user, req.user);
   if (user.role !== 'trainer') return res.json({ role: user.role, counts: {}, activeTrainers: [] });
   const impact = await getTrainerDeletionImpact(user._id);
   res.json({ role: 'trainer', trainer: user.toJSON(), ...impact });
 }));
 
 router.delete('/:id', asyncHandler(async (req, res) => {
-  const user = await User.findById(mustId(req.params.id));
-  if (!user || user.role === 'admin') throw new ApiError(404, 'Account not found');
-  if (user.role === 'trainer') {
-    const reassignToTrainerId = req.body?.reassignToTrainerId || req.query?.reassignToTrainerId || null;
-    const result = await deleteTrainerSafely({
-      trainerUser: user,
-      adminUser: req.user,
-      reassignToTrainerId,
-    });
-    return res.json(result);
+  const id = mustId(req.params.id);
+  if (deletingUsers.has(id)) {
+    throw new ApiError(409, 'Account deletion is already in progress', 'DELETION_IN_PROGRESS');
   }
-  await Team.updateMany({ students: user._id }, { $pull: { students: user._id } });
-    await Assignment.updateMany({ assignedStudents: user._id }, { $pull: { assignedStudents: user._id } });
-    await Quiz.updateMany({ assignedStudents: user._id }, { $pull: { assignedStudents: user._id } });
-    const subs = await AssignmentSubmission.find({ student: user._id }).select('files history');
-    for (const s of subs) {
-      await Promise.all((s.files || []).map((f) => deleteStored(f)));
-      for (const h of s.history || []) await Promise.all((h.files || []).map((f) => deleteStored(f)));
+  deletingUsers.add(id);
+  try {
+    const user = await User.findById(id);
+    assertManageableAccount(user, req.user);
+    if (user.role === 'trainer') {
+      const reassignToTrainerId = req.body?.reassignToTrainerId || req.query?.reassignToTrainerId || null;
+      const result = await runInTransaction((session) =>
+        deleteTrainerSafely({
+          trainerUser: user,
+          adminUser: req.user,
+          reassignToTrainerId,
+          session,
+        })
+      );
+      return res.json(result);
     }
-    await Promise.all([
-      VideoProgress.deleteMany({ student: user._id }),
-      QuizAttempt.deleteMany({ student: user._id }),
-      Attendance.deleteMany({ student: user._id }),
-      Certificate.deleteMany({ student: user._id }),
-      AssignmentSubmission.deleteMany({ student: user._id }),
-    ]);
-    const convs = await Conversation.find({ student: user._id }).select('_id trainer');
-    const convIds = convs.map((c) => c._id);
-    const attMsgs = convIds.length ? await Message.find({ conversation: { $in: convIds }, 'attachment.key': { $exists: true } }).select('attachment') : [];
-    await Promise.all(attMsgs.map((m) => deleteStored({ ...m.attachment.toObject(), provider: m.attachment.provider || 'local' })));
-    await Message.deleteMany({ conversation: { $in: convIds } });
-    await Conversation.deleteMany({ student: user._id });
-    emitToUsers(convs.map((c) => c.trainer), 'assignment:changed', { type: 'student_removed', studentId: String(user._id) });
-  await Notification.deleteMany({ recipient: user._id });
-  await user.deleteOne();
-  disconnectUser(String(user._id));
-  await logActivity(req.user, 'account_delete', { entity: 'user', entityId: user._id, detail: `${user.role}: ${user.name}` });
-  res.json({ ok: true });
+
+    const filesToDelete = [];
+    let notifyTrainerIds = [];
+    await runInTransaction(async (session) => {
+      const sOpt = session ? { session } : undefined;
+      const updArgs = (filter, update) => (sOpt ? [filter, update, sOpt] : [filter, update]);
+      const delArgs = (filter) => (sOpt ? [filter, sOpt] : [filter]);
+      const withSession = (q) => (session && q && typeof q.session === 'function' ? q.session(session) : q);
+
+      await Team.updateMany(...updArgs({ students: user._id }, { $pull: { students: user._id } }));
+      await Assignment.updateMany(...updArgs({ assignedStudents: user._id }, { $pull: { assignedStudents: user._id } }));
+      await Quiz.updateMany(...updArgs({ assignedStudents: user._id }, { $pull: { assignedStudents: user._id } }));
+
+      const subs = await withSession(AssignmentSubmission.find({ student: user._id })).select('files history');
+      for (const s of subs) {
+        for (const f of s.files || []) filesToDelete.push(f);
+        for (const h of s.history || []) {
+          for (const f of h.files || []) filesToDelete.push(f);
+        }
+      }
+
+      await Promise.all([
+        VideoProgress.deleteMany(...delArgs({ student: user._id })),
+        QuizAttempt.deleteMany(...delArgs({ student: user._id })),
+        Attendance.deleteMany(...delArgs({ student: user._id })),
+        Certificate.deleteMany(...delArgs({ student: user._id })),
+        AssignmentSubmission.deleteMany(...delArgs({ student: user._id })),
+      ]);
+
+      const convs = await withSession(Conversation.find({ student: user._id })).select('_id trainer');
+      const convIds = convs.map((c) => c._id);
+      notifyTrainerIds = convs.map((c) => c.trainer).filter(Boolean);
+      const attMsgs = convIds.length
+        ? await withSession(Message.find({ conversation: { $in: convIds }, 'attachment.key': { $exists: true } })).select('attachment')
+        : [];
+      for (const m of attMsgs) {
+        filesToDelete.push({ ...m.attachment.toObject(), provider: m.attachment.provider || 'local' });
+      }
+      await Message.deleteMany(...delArgs({ conversation: { $in: convIds } }));
+      await Conversation.deleteMany(...delArgs({ student: user._id }));
+      await Notification.deleteMany(...delArgs({ recipient: user._id }));
+      await (sOpt ? user.deleteOne(sOpt) : user.deleteOne());
+    });
+
+    if (filesToDelete.length) {
+      await Promise.all(filesToDelete.map((f) => deleteStored(f).catch(() => {})));
+    }
+    if (notifyTrainerIds.length) {
+      emitToUsers(notifyTrainerIds, 'assignment:changed', { type: 'student_removed', studentId: String(user._id) });
+    }
+    disconnectUser(String(user._id));
+    await logActivity(req.user, 'account_delete', { entity: 'user', entityId: user._id, detail: `${user.role}: ${user.name}` });
+    res.json({ ok: true, deletedId: String(user._id), role: user.role });
+  } finally {
+    deletingUsers.delete(id);
+  }
 }));
 
 export default router;

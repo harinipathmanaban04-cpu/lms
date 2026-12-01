@@ -26,7 +26,7 @@ router.get('/', asyncHandler(async (req, res) => {
     const team = await Team.findOne({ students: req.user._id }).populate('trainer', 'name email phone avatar');
     out.trainer = team?.trainer || null;
     out.team = team ? { _id: team._id, name: team.name } : null;
-    out.courses = team ? await Course.find({ trainer: team.trainer._id, status: 'active' }).select('title code image') : [];
+    out.courses = team?.trainer ? await Course.find({ trainer: team.trainer._id, status: 'active' }).select('title code image') : [];
   }
   res.json(out);
 }));

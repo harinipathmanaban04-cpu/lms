@@ -19,14 +19,15 @@ import { disconnectUser } from '../sockets/index.js';
  * Backfill historical uploadedBy attribution on content created before this field existed.
  * Never overwrites an already-recorded uploadedBy ID.
  */
-export async function preserveHistoricalUploader({ filter, trainerId, trainerName = '' }) {
+export async function preserveHistoricalUploader({ filter, trainerId, trainerName = '', session = null }) {
   const query = { ...filter, uploadedBy: null };
   const update = { $set: { uploadedBy: trainerId, uploadedByName: trainerName || '' } };
+  const opts = session ? [update, { session }] : [update];
   await Promise.all([
-    Video.updateMany(query, update),
-    StudyMaterial.updateMany(query, update),
-    Quiz.updateMany(query, update),
-    Assignment.updateMany(query, update),
+    Video.updateMany(query, ...opts),
+    StudyMaterial.updateMany(query, ...opts),
+    Quiz.updateMany(query, ...opts),
+    Assignment.updateMany(query, ...opts),
   ]);
 }
 
@@ -98,16 +99,18 @@ export async function getTrainerDeletionImpact(trainerId) {
  * quizzes, assignments, student submissions, progress, quiz attempts, attendance, or certificates.
  * Optionally reassigns courses, teams, students, and content management to another active trainer.
  */
-export async function deleteTrainerSafely({ trainerUser, adminUser, reassignToTrainerId = null }) {
+export async function deleteTrainerSafely({ trainerUser, adminUser, reassignToTrainerId = null, session = null }) {
   const trainerId = trainerUser._id;
   let newTrainer = null;
+  const sOpt = session ? { session } : undefined;
+  const withSession = (q) => (session && q && typeof q.session === 'function' ? q.session(session) : q);
 
   if (reassignToTrainerId) {
     const targetId = mustId(reassignToTrainerId, 'replacement trainer');
     if (String(targetId) === String(trainerId)) {
       throw new ApiError(400, 'Replacement trainer must be different from the trainer being deleted');
     }
-    newTrainer = await User.findById(targetId);
+    newTrainer = await withSession(User.findById(targetId));
     if (!newTrainer || newTrainer.role !== 'trainer' || newTrainer.status !== 'active') {
       throw new ApiError(400, 'Select an active trainer as the replacement');
     }
@@ -118,14 +121,15 @@ export async function deleteTrainerSafely({ trainerUser, adminUser, reassignToTr
     filter: { trainer: trainerId },
     trainerId,
     trainerName: trainerUser.name,
+    session,
   });
 
-  const teams = await Team.find({ trainer: trainerId }).select('name students').lean();
+  const teams = await withSession(Team.find({ trainer: trainerId })).select('name students').lean();
   const affectedStudentIds = [...new Set(teams.flatMap((t) => (t.students || []).map(String)))];
 
   if (newTrainer) {
     // 2A. Reassign courses, teams, and content management to the replacement trainer
-    const affectedCourses = await Course.find(courseQueryForTrainer(trainerId));
+    const affectedCourses = await withSession(Course.find(courseQueryForTrainer(trainerId)));
     for (const c of affectedCourses) {
       const nextTrainers = [...new Set([
         ...(c.trainers || []).map(String).filter((id) => id !== String(trainerId)),
@@ -133,28 +137,47 @@ export async function deleteTrainerSafely({ trainerUser, adminUser, reassignToTr
       ])].slice(0, 3);
       c.trainers = nextTrainers;
       c.trainer = nextTrainers[0] || null;
-      await c.save();
+      await (sOpt ? c.save(sOpt) : c.save());
     }
+    const updArgs = (filter, update) => (sOpt ? [filter, update, sOpt] : [filter, update]);
     await Promise.all([
-      Team.updateMany({ trainer: trainerId }, { $set: { trainer: newTrainer._id } }),
-      Video.updateMany({ trainer: trainerId }, { $set: { trainer: newTrainer._id } }),
-      StudyMaterial.updateMany({ trainer: trainerId }, { $set: { trainer: newTrainer._id } }),
-      Quiz.updateMany({ trainer: trainerId }, { $set: { trainer: newTrainer._id } }),
-      Assignment.updateMany({ trainer: trainerId }, { $set: { trainer: newTrainer._id } }),
-      AssignmentSubmission.updateMany({ trainer: trainerId }, { $set: { trainer: newTrainer._id } }),
-      LiveClass.updateMany({ trainer: trainerId }, { $set: { trainer: newTrainer._id } }),
-      Certificate.updateMany({ trainer: trainerId }, { $set: { trainer: newTrainer._id } }),
+      Team.updateMany(...updArgs({ trainer: trainerId }, { $set: { trainer: newTrainer._id } })),
+      Video.updateMany(...updArgs({ trainer: trainerId }, { $set: { trainer: newTrainer._id } })),
+      StudyMaterial.updateMany(...updArgs({ trainer: trainerId }, { $set: { trainer: newTrainer._id } })),
+      Quiz.updateMany(...updArgs({ trainer: trainerId }, { $set: { trainer: newTrainer._id } })),
+      Assignment.updateMany(...updArgs({ trainer: trainerId }, { $set: { trainer: newTrainer._id } })),
+      AssignmentSubmission.updateMany(...updArgs({ trainer: trainerId }, { $set: { trainer: newTrainer._id } })),
+      LiveClass.updateMany(...updArgs({ trainer: trainerId }, { $set: { trainer: newTrainer._id } })),
+      Certificate.updateMany(...updArgs({ trainer: trainerId }, { $set: { trainer: newTrainer._id } })),
     ]);
 
     // Reassign conversations where (newTrainer, student, course) doesn't already exist
-    const convs = await Conversation.find({ trainer: trainerId }).select('_id student course').lean();
+    const convs = await withSession(Conversation.find({ trainer: trainerId })).select('_id student course').lean();
     for (const c of convs) {
-      const clash = await Conversation.exists({ trainer: newTrainer._id, student: c.student, course: c.course || null });
+      const clash = await withSession(Conversation.exists({ trainer: newTrainer._id, student: c.student, course: c.course || null }));
       if (!clash) {
-        await Conversation.updateOne({ _id: c._id }, { $set: { trainer: newTrainer._id } });
+        await Conversation.updateOne(...updArgs({ _id: c._id }, { $set: { trainer: newTrainer._id } }));
       }
     }
+  } else {
+    // 2B. Remove deleted trainer from courses (preserving any co-trainers) and unassign Team.trainer — preserve all teams, courses, content, R2 files, and student progress
+    const affectedCourses = await withSession(Course.find(courseQueryForTrainer(trainerId)));
+    for (const c of affectedCourses) {
+      const nextTrainers = (c.trainers || []).map(String).filter((id) => id !== String(trainerId));
+      c.trainers = nextTrainers;
+      c.trainer = nextTrainers[0] || null;
+      await (sOpt ? c.save(sOpt) : c.save());
+    }
+    const updArgs = (filter, update) => (sOpt ? [filter, update, sOpt] : [filter, update]);
+    await Team.updateMany(...updArgs({ trainer: trainerId }, { $set: { trainer: null } }));
+  }
 
+  // 3. Delete ONLY the trainer's user account and their personal notifications
+  await Notification.deleteMany(...(sOpt ? [{ recipient: trainerId }, sOpt] : [{ recipient: trainerId }]));
+  await (sOpt ? trainerUser.deleteOne(sOpt) : trainerUser.deleteOne());
+
+  // 4. Post-commit notifications, socket disconnect, and audit log
+  if (newTrainer) {
     if (affectedStudentIds.length) {
       await notifyUsers(affectedStudentIds, {
         title: 'Trainer reassigned',
@@ -176,24 +199,10 @@ export async function deleteTrainerSafely({ trainerUser, adminUser, reassignToTr
       fromTrainerId: String(trainerId),
       toTrainerId: String(newTrainer._id),
     });
-  } else {
-    // 2B. Remove deleted trainer from courses (preserving any co-trainers) and unassign Team.trainer — preserve all teams, courses, content, R2 files, and student progress
-    const affectedCourses = await Course.find(courseQueryForTrainer(trainerId));
-    for (const c of affectedCourses) {
-      const nextTrainers = (c.trainers || []).map(String).filter((id) => id !== String(trainerId));
-      c.trainers = nextTrainers;
-      c.trainer = nextTrainers[0] || null;
-      await c.save();
-    }
-    await Team.updateMany({ trainer: trainerId }, { $set: { trainer: null } });
-    if (affectedStudentIds.length) {
-      emitToUsers(affectedStudentIds, 'assignment:changed', { type: 'trainer_unassigned' });
-    }
+  } else if (affectedStudentIds.length) {
+    emitToUsers(affectedStudentIds, 'assignment:changed', { type: 'trainer_unassigned' });
   }
 
-  // 3. Delete ONLY the trainer's user account and their personal notifications
-  await Notification.deleteMany({ recipient: trainerId });
-  await trainerUser.deleteOne();
   disconnectUser(String(trainerId));
 
   await logActivity(adminUser, 'account_delete', {

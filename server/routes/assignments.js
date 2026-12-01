@@ -261,9 +261,14 @@ trainerAssignments.post('/', (req, res, next) => uploadAssignmentFiles(req, res,
     if (parsed.targetType === 'students') {
       students = parseAssignedStudents(req.body.assignedStudentIds);
       if (students.length) {
-        const courseStudents = new Set((await studentIdsOfCourse(courseId)).map(String));
-        if (students.some((id) => !courseStudents.has(id))) {
-          throw new ApiError(403, 'One or more selected students are not enrolled in this course');
+        const [courseStudents, trainerStudents] = await Promise.all([
+          studentIdsOfCourse(courseId),
+          studentIdsOfTrainer(req.user._id),
+        ]);
+        const courseSet = new Set(courseStudents.map(String));
+        const trainerSet = new Set(trainerStudents.map(String));
+        if (students.some((id) => !courseSet.has(id) || !trainerSet.has(id))) {
+          throw new ApiError(403, 'One or more selected students are not assigned to you for this course');
         }
       }
     }
@@ -336,9 +341,14 @@ trainerAssignments.put('/:id', (req, res, next) => uploadAssignmentFiles(req, re
     if (req.body.assignedStudentIds !== undefined) {
       const students = parseAssignedStudents(req.body.assignedStudentIds);
       if (students.length) {
-        const courseStudents = new Set((await studentIdsOfCourse(a.course)).map(String));
-        if (students.some((id) => !courseStudents.has(id))) {
-          throw new ApiError(403, 'One or more selected students are not enrolled in this course');
+        const [courseStudents, trainerStudents] = await Promise.all([
+          studentIdsOfCourse(a.course),
+          studentIdsOfTrainer(req.user._id),
+        ]);
+        const courseSet = new Set(courseStudents.map(String));
+        const trainerSet = new Set(trainerStudents.map(String));
+        if (students.some((id) => !courseSet.has(id) || !trainerSet.has(id))) {
+          throw new ApiError(403, 'One or more selected students are not assigned to you for this course');
         }
       }
       a.assignedStudents = students;
@@ -453,17 +463,20 @@ trainerAssignments.get('/:id/submissions', asyncHandler(async (req, res) => {
     .lean();
   if (!a) throw new ApiError(404, 'Assignment not found');
   if (String(a.trainer) !== String(req.user._id)) throw new ApiError(403, 'Forbidden');
+  await assertTrainerOwnsCourse(req.user._id, a.course?._id || a.course);
 
-  const subs = await AssignmentSubmission.find({ assignment: a._id })
+  const myStudentIds = await studentIdsOfTrainer(req.user._id);
+  const myStudentSet = new Set(myStudentIds.map(String));
+  const subs = await AssignmentSubmission.find({ assignment: a._id, student: { $in: myStudentIds } })
     .populate('student', 'name email avatar')
     .sort({ submittedAt: -1 })
     .lean();
 
   let assignedStudents = [];
   if (a.targetType === 'students') {
-    assignedStudents = a.assignedStudents || [];
+    assignedStudents = (a.assignedStudents || []).filter((s) => myStudentSet.has(String(s._id || s)));
   } else {
-    const sIds = await studentIdsOfCourse(a.course?._id || a.course);
+    const sIds = (await studentIdsOfCourse(a.course?._id || a.course)).filter((id) => myStudentSet.has(String(id)));
     assignedStudents = await User.find({ _id: { $in: sIds } }).select('name email avatar').lean();
   }
 
@@ -1003,7 +1016,10 @@ assignmentFilesRouter.get('/:id/reference-file/:index', asyncHandler(async (req,
   const a = await Assignment.findById(mustId(req.params.id));
   if (!a) throw new ApiError(404, 'Assignment not found');
 
-  if (req.user.role === 'trainer' && String(a.trainer) !== String(req.user._id)) throw new ApiError(403, 'Forbidden');
+  if (req.user.role === 'trainer') {
+    if (String(a.trainer) !== String(req.user._id)) throw new ApiError(403, 'Forbidden');
+    await assertTrainerOwnsCourse(req.user._id, a.course);
+  }
   if (req.user.role === 'student') {
     if (a.status !== 'published') throw new ApiError(404, 'Assignment not found');
     await assertStudentHasCourse(req.user._id, a.course);
@@ -1024,8 +1040,14 @@ assignmentFilesRouter.get('/submissions/:id/file/:index', asyncHandler(async (re
   const sub = await AssignmentSubmission.findById(mustId(req.params.id));
   if (!sub) throw new ApiError(404, 'Submission not found');
 
-  if (req.user.role === 'trainer' && String(sub.trainer) !== String(req.user._id)) throw new ApiError(403, 'Forbidden');
-  if (req.user.role === 'student' && String(sub.student) !== String(req.user._id)) throw new ApiError(403, 'Forbidden');
+  if (req.user.role === 'trainer') {
+    if (String(sub.trainer) !== String(req.user._id)) throw new ApiError(403, 'Forbidden');
+    await assertTrainerOwnsCourse(req.user._id, sub.course);
+  }
+  if (req.user.role === 'student') {
+    if (String(sub.student) !== String(req.user._id)) throw new ApiError(403, 'Forbidden');
+    await assertStudentHasCourse(req.user._id, sub.course);
+  }
 
   const idx = parseInt(req.params.index, 10);
   const file = sub.files?.[idx];
@@ -1039,8 +1061,14 @@ assignmentFilesRouter.get('/submissions/:id/history/:historyIndex/file/:index', 
   const sub = await AssignmentSubmission.findById(mustId(req.params.id));
   if (!sub) throw new ApiError(404, 'Submission not found');
 
-  if (req.user.role === 'trainer' && String(sub.trainer) !== String(req.user._id)) throw new ApiError(403, 'Forbidden');
-  if (req.user.role === 'student' && String(sub.student) !== String(req.user._id)) throw new ApiError(403, 'Forbidden');
+  if (req.user.role === 'trainer') {
+    if (String(sub.trainer) !== String(req.user._id)) throw new ApiError(403, 'Forbidden');
+    await assertTrainerOwnsCourse(req.user._id, sub.course);
+  }
+  if (req.user.role === 'student') {
+    if (String(sub.student) !== String(req.user._id)) throw new ApiError(403, 'Forbidden');
+    await assertStudentHasCourse(req.user._id, sub.course);
+  }
 
   const hIdx = parseInt(req.params.historyIndex, 10);
   const fileIdx = parseInt(req.params.index, 10);

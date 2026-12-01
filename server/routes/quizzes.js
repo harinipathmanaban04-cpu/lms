@@ -5,7 +5,7 @@ import { Course, courseQueryForTrainer } from '../models/Course.js';
 import { Quiz, QuizAttempt, Video } from '../models/Learning.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
 import { asyncHandler, validate, ApiError, mustId, uniqIds } from '../utils/http.js';
-import { assertTrainerOwnsCourse, assertTrainerCanUploadToCourse, studentIdsOfCourse } from '../services/access.js';
+import { assertTrainerOwnsCourse, assertTrainerCanUploadToCourse, studentIdsOfCourse, studentIdsOfTrainer } from '../services/access.js';
 import { generateQuizFromMaterial, generateFlexibleQuizFromVideos, prepareWeeklyMaterial, geminiMimeFor } from '../services/gemini.js';
 import { localCopy } from '../services/storage.js';
 import { notifyUsers } from '../services/notify.js';
@@ -120,10 +120,27 @@ async function resolveAssociatedVideo(videoId, courseId, excludeQuizId = null) {
   return video._id;
 }
 
+async function validateAssignedStudentsForTrainer(trainerId, courseId, assignedStudentIds) {
+  const ids = uniqIds(assignedStudentIds || []).map((id) => mustId(id, 'student'));
+  if (!ids.length) return [];
+  const [courseStudents, trainerStudents] = await Promise.all([
+    studentIdsOfCourse(courseId),
+    studentIdsOfTrainer(trainerId),
+  ]);
+  const courseSet = new Set(courseStudents.map(String));
+  const trainerSet = new Set(trainerStudents.map(String));
+  if (ids.some((id) => !courseSet.has(id) || !trainerSet.has(id))) {
+    throw new ApiError(403, 'One or more selected students are not assigned to you for this course');
+  }
+  return ids;
+}
+
 router.post('/weekly', validate(weeklyBody), asyncHandler(async (req, res) => {
   const { courseId, assignedStudentIds, videoId, ...rest } = req.body;
   await assertTrainerOwnsCourse(req.user._id, mustId(courseId, 'course'));
-  const assignedStudents = rest.targetType === 'students' ? uniqIds(assignedStudentIds || []).map((id) => mustId(id, 'student')) : [];
+  const assignedStudents = rest.targetType === 'students'
+    ? await validateAssignedStudentsForTrainer(req.user._id, courseId, assignedStudentIds)
+    : [];
   const linkedVideo = await resolveAssociatedVideo(videoId, courseId);
   const quiz = await Quiz.create({
     ...rest,
@@ -141,7 +158,8 @@ router.post('/weekly', validate(weeklyBody), asyncHandler(async (req, res) => {
 
 router.get('/:id/attempts', asyncHandler(async (req, res) => {
   const q = await ownQuiz(req);
-  const attempts = await QuizAttempt.find({ quiz: q._id })
+  const myStudentIds = await studentIdsOfTrainer(req.user._id);
+  const attempts = await QuizAttempt.find({ quiz: q._id, student: { $in: myStudentIds } })
     .populate('student', 'name email avatar')
     .sort({ submittedAt: -1, createdAt: -1 })
     .lean();
@@ -337,7 +355,9 @@ router.put('/:id', asyncHandler(async (req, res) => {
     q.source = 'manual';
   } else {
     const body = weeklyBody.parse({ courseId: String(q.course), ...req.body });
-    const assignedStudents = body.targetType === 'students' ? uniqIds(body.assignedStudentIds || []).map((id) => mustId(id, 'student')) : [];
+    const assignedStudents = body.targetType === 'students'
+      ? await validateAssignedStudentsForTrainer(req.user._id, q.course, body.assignedStudentIds)
+      : [];
     const linkedVideo = body.videoId !== undefined ? await resolveAssociatedVideo(body.videoId, q.course, q._id) : q.video;
     Object.assign(q, {
       title: body.title,

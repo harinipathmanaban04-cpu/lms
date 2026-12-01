@@ -918,37 +918,72 @@ export function DataTable({ columns, rows, rowKey = '_id', empty, onRowClick, lo
 
 export function Menu({ trigger, children, align = 'right', width = 'w-56' }) {
   const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState(null);
   const ref = useRef(null);
+  const menuRef = useRef(null);
+
+  const updatePos = useCallback(() => {
+    if (!ref.current) return;
+    const rect = ref.current.getBoundingClientRect();
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const openUp = spaceBelow < 180 && rect.top > 180;
+    setPos({
+      top: openUp ? undefined : rect.bottom + 6,
+      bottom: openUp ? window.innerHeight - rect.top + 6 : undefined,
+      left: align === 'left' ? rect.left : undefined,
+      right: align === 'right' ? Math.max(8, window.innerWidth - rect.right) : undefined,
+    });
+  }, [align]);
+
   useEffect(() => {
-    const h = (e) => ref.current && !ref.current.contains(e.target) && setOpen(false);
+    if (!open) return;
+    updatePos();
+    const h = (e) => {
+      if (ref.current?.contains(e.target) || menuRef.current?.contains(e.target)) return;
+      setOpen(false);
+    };
     const k = (e) => e.key === 'Escape' && setOpen(false);
+    const s = () => updatePos();
     document.addEventListener('mousedown', h);
     document.addEventListener('keydown', k);
+    window.addEventListener('resize', s);
+    window.addEventListener('scroll', s, true);
     return () => {
       document.removeEventListener('mousedown', h);
       document.removeEventListener('keydown', k);
+      window.removeEventListener('resize', s);
+      window.removeEventListener('scroll', s, true);
     };
-  }, []);
+  }, [open, updatePos]);
+
   return (
-    <div className="relative" ref={ref}>
+    <div className="relative inline-block" ref={ref}>
       <div onClick={() => setOpen((o) => !o)}>{trigger(open)}</div>
-      {open && (
-        <div onClick={() => setOpen(false)} className={cx('absolute z-40 mt-2 bg-white border border-[#DFECEB] rounded-2xl shadow-pop p-1.5 animate-pop text-[#142B38]', width, align === 'right' ? 'right-0' : 'left-0')}>
+      {open && pos && createPortal(
+        <div
+          ref={menuRef}
+          onClick={() => setOpen(false)}
+          style={{ position: 'fixed', top: pos.top, bottom: pos.bottom, left: pos.left, right: pos.right }}
+          className={cx('z-[70] bg-white border border-[#DFECEB] rounded-2xl shadow-pop p-1.5 animate-pop text-[#142B38]', width)}
+        >
           {children}
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );
 }
-export const MenuItem = ({ icon: Icon, children, danger, ...p }) => (
+export const MenuItem = ({ icon: Icon, children, danger, disabled, ...p }) => (
   <button
+    type="button"
+    disabled={disabled}
     className={cx(
-      'w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm text-left transition cursor-pointer',
+      'w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm text-left transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed',
       danger ? 'text-rose-600 hover:bg-rose-50' : 'text-[#142B38] hover:bg-[#E6F5F4]'
     )}
     {...p}
   >
-    {Icon && <Icon className="h-4 w-4 text-[#078F91]" />}
+    {Icon && <Icon className={cx('h-4 w-4 shrink-0', danger ? 'text-rose-600' : 'text-[#667984]')} />}
     {children}
   </button>
 );

@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import crypto from 'crypto';
 import { LiveClass, Attendance } from '../models/Comms.js';
-import { Course } from '../models/Course.js';
+import { Course, courseQueryForTrainer } from '../models/Course.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
 import { asyncHandler, validate, ApiError, mustId } from '../utils/http.js';
 import { istDateRange } from '../utils/datetime.js';
@@ -44,14 +44,21 @@ async function fanout(c, event, extra = {}) {
 
 router.get('/', asyncHandler(async (req, res) => {
   const f = {};
-  if (req.user.role === 'trainer') f.trainer = req.user._id;
-  else if (req.user.role === 'student') f.course = { $in: await courseIdsOfStudent(req.user._id) };
-  // AUDIT FIX: Apply ?course= filter for students as well (intersecting with enrolled courses)
+  if (req.user.role === 'trainer') {
+    const myCourseIds = (await Course.find(courseQueryForTrainer(req.user._id)).select('_id').lean()).map((c) => c._id);
+    f.trainer = req.user._id;
+    f.course = { $in: myCourseIds };
+  } else if (req.user.role === 'student') {
+    f.course = { $in: await courseIdsOfStudent(req.user._id) };
+  }
   if (req.query.course) {
     const cid = mustId(req.query.course, 'course');
     if (req.user.role === 'student') {
       const allowed = f.course.$in || [];
       f.course = allowed.includes(cid) ? cid : { $in: [] };
+    } else if (req.user.role === 'trainer') {
+      await assertTrainerOwnsCourse(req.user._id, cid);
+      f.course = cid;
     } else {
       f.course = cid;
     }
@@ -88,7 +95,10 @@ router.post('/', requireRole('trainer'), validate(body), asyncHandler(async (req
 async function manageable(req) {
   const c = await LiveClass.findById(mustId(req.params.id));
   if (!c) throw new ApiError(404, 'Live class not found');
-  if (req.user.role === 'trainer' && String(c.trainer) !== String(req.user._id)) throw new ApiError(403, 'This class belongs to another trainer');
+  if (req.user.role === 'trainer') {
+    if (String(c.trainer) !== String(req.user._id)) throw new ApiError(403, 'This class belongs to another trainer');
+    await assertTrainerOwnsCourse(req.user._id, c.course);
+  }
   if (req.user.role === 'student') throw new ApiError(403, 'Forbidden');
   return c;
 }
@@ -140,7 +150,10 @@ router.get('/:id', asyncHandler(async (req, res) => {
   const c = await LiveClass.findById(mustId(req.params.id)).populate('course', 'title').populate('trainer', 'name');
   if (!c) throw new ApiError(404, 'Live class not found');
   if (req.user.role === 'student') await assertStudentHasCourse(req.user._id, c.course._id);
-  if (req.user.role === 'trainer' && String(c.trainer._id) !== String(req.user._id)) throw new ApiError(403, 'Forbidden');
+  if (req.user.role === 'trainer') {
+    if (String(c.trainer._id) !== String(req.user._id)) throw new ApiError(403, 'Forbidden');
+    await assertTrainerOwnsCourse(req.user._id, c.course._id);
+  }
   res.json({ liveClass: view(c), jitsiDomain: config.jitsiDomain });
 }));
 

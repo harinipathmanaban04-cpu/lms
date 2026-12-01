@@ -144,6 +144,7 @@ router.post('/attempts/:id/submit', validate(z.object({
 router.get('/attempts/:id', asyncHandler(async (req, res) => {
   const a = await QuizAttempt.findById(mustId(req.params.id));
   if (!a || String(a.student) !== String(req.user._id)) throw new ApiError(404, 'Attempt not found');
+  await assertStudentHasCourse(req.user._id, a.course);
   if (a.status !== 'submitted') throw new ApiError(409, 'Results are available after you submit the quiz');
   // AUDIT FIX: Return 404 cleanly if the parent quiz was deleted instead of crashing in attemptResult
   const quiz = await Quiz.findById(a.quiz);
