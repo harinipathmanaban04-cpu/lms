@@ -1,4 +1,19 @@
-const BASE = import.meta.env.VITE_API_URL || '';
+const PROD_FALLBACK_API_URL = 'https://lms-u0fy.onrender.com';
+
+function resolveApiBase() {
+  const configured = (import.meta.env.VITE_API_URL || '').trim().replace(/\/+$/, '');
+  if (configured) return configured;
+  if (import.meta.env.PROD && typeof window !== 'undefined') {
+    const { hostname, origin } = window.location;
+    if (hostname && hostname !== 'localhost' && hostname !== '127.0.0.1') {
+      return origin === PROD_FALLBACK_API_URL ? '' : PROD_FALLBACK_API_URL;
+    }
+  }
+  return '';
+}
+
+export const API_BASE = resolveApiBase();
+const BASE = API_BASE;
 const TOKEN_KEY = 'lms.token';
 const MEDIA_KEY = 'lms.media';
 

@@ -3,11 +3,9 @@ import {
   AlertTriangle, BookOpen, Clock, Film, Maximize, Minimize,
   Pause, Play, RefreshCw, ShieldCheck, User, Volume2, VolumeX,
 } from 'lucide-react';
-import { api, session } from '../services/api.js';
+import { API_BASE as BASE, api, session } from '../services/api.js';
 import { Badge, Modal, Spinner, StatusBadge, cx } from './ui.jsx';
 import { bytes, duration, fmtDate } from '../utils/format.js';
-
-const BASE = import.meta.env.VITE_API_URL || '';
 
 function describeMediaError(code) {
   switch (code) {

@@ -71,7 +71,7 @@ export function corsOrigins() {
       .filter(Boolean)
   )];
   return config.isProd
-    ? configured
+    ? [...configured, /^https:\/\/[a-z0-9-]+(?:--[a-z0-9-]+)*\.(vercel\.app|netlify\.app|onrender\.com)$/]
     : [...configured, /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/];
 }
 

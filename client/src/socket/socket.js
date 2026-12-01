@@ -1,5 +1,5 @@
 import { io } from 'socket.io-client';
-import { session } from '../services/api.js';
+import { API_BASE, session } from '../services/api.js';
 
 let socket = null;
 let currentToken = null;
@@ -12,7 +12,7 @@ export function connectSocket() {
   }
   if (!session.token) return null;
   currentToken = session.token;
-  socket = io(import.meta.env.VITE_API_URL || undefined, {
+  socket = io(API_BASE || undefined, {
     path: '/socket.io/',
     auth: (cb) => cb({ token: session.token }), // re-read on every reconnect
     transports: ['websocket', 'polling'],
