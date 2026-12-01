@@ -319,4 +319,18 @@ describe('Strict Course-Based Access Control (Student, Trainer, Admin)', () => {
     expect(daRes.status).toBe(200);
     expect(daRes.body.students.map((s) => String(s._id))).toEqual([String(STUDENT_DA_ID)]);
   });
+
+  test('studentMetrics handles teams with null trainer (after unassigned trainer deletion) without CastError', async () => {
+    const { studentMetrics } = await import('../services/metrics.js');
+    teams.push({ _id: oid(99), name: 'Orphaned Batch', trainer: null, students: [oid(98)] });
+    const courseFindSpy = jest.spyOn(Course, 'find');
+    const res = await studentMetrics([oid(98)]);
+    expect(res.get(String(oid(98)))).toBeTruthy();
+    expect(res.get(String(oid(98))).trainerId).toBeNull();
+    // Ensure 'null' was never passed into Course.find $in
+    for (const call of courseFindSpy.mock.calls) {
+      const q = JSON.stringify(call[0] || {});
+      expect(q).not.toContain('"null"');
+    }
+  });
 });

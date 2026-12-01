@@ -17,10 +17,12 @@ export async function studentMetrics(studentIds, { courseIds = null } = {}) {
       teamsOf.get(sid).push(t);
     });
   });
-  const trainerIds = [...new Set(teams.map((t) => String(t.trainer)).filter(Boolean))];
+  const trainerIds = [...new Set(teams.map((t) => (t.trainer ? String(t.trainer) : null)).filter(Boolean))];
   const courseFilter = { $or: [{ trainers: { $in: trainerIds } }, { trainer: { $in: trainerIds } }], status: 'active' };
   if (courseIds) courseFilter._id = { $in: courseIds };
-  const courses = await Course.find(courseFilter).select('title code trainer trainers image').lean();
+  const courses = trainerIds.length
+    ? await Course.find(courseFilter).select('title code trainer trainers image').lean()
+    : [];
   const cIds = courses.map((c) => c._id);
   const [videos, progress, attempts, quizzes] = await Promise.all([
     Video.find({ course: { $in: cIds }, status: 'published' }).select('course chapterTitle title sequence').lean(),
@@ -34,7 +36,7 @@ export async function studentMetrics(studentIds, { courseIds = null } = {}) {
   for (const sid of ids) {
     const studentTeams = teamsOf.get(sid) || [];
     const team = studentTeams[0] || null;
-    const myTrainerIds = new Set(studentTeams.map((t) => String(t.trainer)).filter(Boolean));
+    const myTrainerIds = new Set(studentTeams.map((t) => (t.trainer ? String(t.trainer) : null)).filter(Boolean));
     const myCourses = myTrainerIds.size
       ? courses.filter((c) => courseTrainerIds(c).some((tid) => myTrainerIds.has(tid)))
       : [];
@@ -77,7 +79,7 @@ export async function studentMetrics(studentIds, { courseIds = null } = {}) {
     const sum = (k) => rows.reduce((s, r) => s + r[k], 0);
     const rated = rows.filter((r) => r.passedQuizzes + r.failedQuizzes > 0);
     result.set(sid, {
-      studentId: sid, trainerId: team ? String(team.trainer) : null, teamId: team ? String(team._id) : null, teamName: team?.name || null,
+      studentId: sid, trainerId: team?.trainer ? String(team.trainer) : null, teamId: team ? String(team._id) : null, teamName: team?.name || null,
       courses: rows,
       overall: {
         totalVideos: sum('totalVideos'), completedVideos: sum('completedVideos'), remainingVideos: sum('remainingVideos'),

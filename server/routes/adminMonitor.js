@@ -28,7 +28,7 @@ router.get('/dashboard', asyncHandler(async (req, res) => {
   const q = req.query;
   // resolve filters into a trainer / student / course scope
   let trainerIds = null; let studentIds = null; let courseIds = null;
-  if (q.team) { const t = await Team.findById(mustId(q.team)); if (t) { trainerIds = [String(t.trainer)]; studentIds = t.students.map(String); } }
+  if (q.team) { const t = await Team.findById(mustId(q.team)); if (t) { trainerIds = t.trainer ? [String(t.trainer)] : []; studentIds = t.students.map(String); } }
   if (q.trainer) { trainerIds = [mustId(q.trainer)]; studentIds = studentIds || (await Team.find({ trainer: q.trainer }).select('students')).flatMap((t) => t.students.map(String)); }
   const courseFilter = { status: 'active' };
   if (trainerIds) Object.assign(courseFilter, { $or: [{ trainers: { $in: trainerIds } }, { trainer: { $in: trainerIds } }] });

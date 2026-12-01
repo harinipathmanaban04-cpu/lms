@@ -78,11 +78,11 @@ router.post('/teams', validate(teamBody), asyncHandler(async (req, res) => {
 router.patch('/teams/:id', validate(teamBody.partial()), asyncHandler(async (req, res) => {
   const team = await Team.findById(mustId(req.params.id));
   if (!team) throw new ApiError(404, 'Team not found');
-  const trainerId = req.body.trainerId || String(team.trainer);
+  const trainerId = req.body.trainerId || (team.trainer ? String(team.trainer) : '');
   const studentIds = req.body.studentIds ? req.body.studentIds : team.students.map(String);
   const { trainer, ids } = await validateMembers(trainerId, studentIds, team._id);
   const before = team.students.map(String);
-  const oldTrainer = String(team.trainer);
+  const oldTrainer = team.trainer ? String(team.trainer) : null;
   if (req.body.name) team.name = req.body.name;
   team.trainer = trainer._id;
   team.students = ids;
@@ -90,7 +90,7 @@ router.patch('/teams/:id', validate(teamBody.partial()), asyncHandler(async (req
   const added = ids.filter((i) => !before.includes(i));
   const removed = before.filter((i) => !ids.includes(i));
   await announceTeamDelta(req.user, team, trainer, added, removed);
-  if (oldTrainer !== String(trainer._id)) {
+  if (oldTrainer && oldTrainer !== String(trainer._id)) {
     await notifyUsers([oldTrainer], { title: 'Team reassigned', body: `Team ${team.name} is no longer yours.`, type: 'assignment', sender: req.user._id });
     emitToUsers([oldTrainer, ...before], 'assignment:changed', { type: 'trainer_changed', teamId: String(team._id) });
   }
