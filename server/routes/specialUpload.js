@@ -2,13 +2,15 @@ import { Router } from 'express';
 import { z } from 'zod';
 import multer from 'multer';
 import { Course, courseTrainerIds } from '../models/Course.js';
-import { Video, Quiz } from '../models/Learning.js';
+import { Video, Quiz, QuizAttempt, VideoProgress, StudyMaterial } from '../models/Learning.js';
 import { User } from '../models/User.js';
 import { authenticate, requireRole, signMedia } from '../middleware/auth.js';
 import { uploadVideo, cleanup } from '../middleware/upload.js';
 import { asyncHandler, validate, ApiError, mustId } from '../utils/http.js';
 import { ensureSpecialUploadCourses } from '../config/specialCourses.js';
 import { config, r2Enabled } from '../config/env.js';
+import { studentIdsOfCourse } from '../services/access.js';
+import { deleteStored } from '../services/storage.js';
 import {
   buildObjectKey,
   presignR2Url,
@@ -668,24 +670,96 @@ router.post('/videos/:id/retry', validate(z.object({
 }));
 
 router.delete('/videos/:id', asyncHandler(async (req, res) => {
-  const video = await Video.findOne({ _id: mustId(req.params.id), uploadedBy: req.user._id, isSpecialUpload: true });
+  const videoId = mustId(req.params.id, 'video ID');
+  const video = await Video.findOne({ _id: videoId, uploadedBy: req.user._id, isSpecialUpload: true });
   if (!video) throw new ApiError(404, 'Video not found');
-  if (video.status === 'published' || video.specialStatus === 'PUBLISHED_TO_STUDENTS') {
-    throw new ApiError(409, 'Published videos cannot be deleted by the special uploader');
+
+  const courseMap = await getPermittedCourseMap();
+  if (!courseMap.has(String(video.course))) {
+    throw new ApiError(403, 'You are not authorized to delete videos from this course.');
   }
+
+  // 1. Clean up linked video quiz, attempts, student watch progress, and study material references
+  const quiz = await Quiz.findOne({ video: video._id });
+  if (quiz) {
+    if (quiz.kind === 'video') {
+      await Promise.all([QuizAttempt.deleteMany({ quiz: quiz._id }), quiz.deleteOne()]);
+    } else {
+      quiz.video = null;
+      await quiz.save();
+    }
+  }
+  await Promise.all([
+    VideoProgress.deleteMany({ video: video._id }),
+    StudyMaterial.updateMany({ video: video._id }, { $set: { video: null } }),
+  ]);
+
+  // 2. Delete video & thumbnail objects from Cloudflare R2 (or local storage) safely
+  let r2CleanupPending = false;
+  let r2CleanupError = '';
   if (video.r2UploadId && video.file?.key && r2Enabled()) {
     await r2AbortMultipartUpload({ key: video.file.key, uploadId: video.r2UploadId }).catch(() => {});
   }
-  if (video.file?.provider === 'r2' && video.file?.key && r2Enabled()) {
-    await r2DeleteObject(video.file.key).catch(() => {});
+  if (video.file?.provider === 'r2' && video.file?.key) {
+    if (r2Enabled()) {
+      try {
+        await r2DeleteObject(video.file.key);
+        const head = await r2HeadObject(video.file.key);
+        if (head.exists) {
+          r2CleanupPending = true;
+          r2CleanupError = 'R2 object still present after delete';
+        }
+      } catch (err) {
+        r2CleanupPending = true;
+        r2CleanupError = err?.message || 'R2 delete failed';
+      }
+    }
+  } else if (video.file?.key) {
+    await deleteStored(video.file).catch(() => {});
   }
+
   if (video.thumbnail?.provider === 'r2' && video.thumbnail?.key && r2Enabled()) {
     await r2DeleteObject(video.thumbnail.key).catch(() => {});
+  } else if (video.thumbnail?.key) {
+    await deleteStored(video.thumbnail).catch(() => {});
   }
+
+  // 3. Remove video record immediately so no portal or playback URL can access it
+  const courseId = String(video.course);
+  const trainerIds = [...new Set([
+    ...(video.trainer ? [String(video.trainer)] : []),
+    ...((video.assignedTrainerIds || []).map(String)),
+  ])];
+  const videoTitle = video.title;
+  const r2Key = video.file?.key || '';
   await video.deleteOne();
-  emitToUser(String(req.user._id), 'special-video:updated', { videoId: String(video._id), deleted: true });
-  await logActivity(req.user, 'special_video_delete', { entity: 'video', entityId: video._id, detail: video.title });
-  res.json({ ok: true });
+
+  // 4. Synchronize Special Uploader, Trainer, Student, and Admin portals in real time
+  const studentIds = await studentIdsOfCourse(courseId);
+  const payload = { videoId: String(videoId), courseId, deleted: true };
+  emitToUser(String(req.user._id), 'special-video:updated', payload);
+  if (trainerIds.length) emitToUsers(trainerIds, 'video:deleted', payload);
+  emitToAdmins('video:deleted', payload);
+  if (studentIds.length) {
+    emitToUsers(studentIds, 'assignment:changed', { type: 'video_deleted', courseId, videoId: String(videoId) });
+    emitToUsers(studentIds, 'video:deleted', payload);
+  }
+
+  // 5. Record audit log (and retryable R2 cleanup note if R2 deletion failed)
+  await logActivity(req.user, 'special_video_delete', {
+    entity: 'video',
+    entityId: videoId,
+    detail: `${videoTitle} (course: ${courseId}, key: ${r2Key || 'none'}${r2CleanupPending ? `, r2CleanupPending: ${r2CleanupError}` : ''})`,
+  });
+  if (r2CleanupPending) {
+    await logActivity(req.user, 'r2_cleanup_pending', {
+      entity: 'video',
+      entityId: videoId,
+      detail: JSON.stringify({ key: r2Key, courseId, error: r2CleanupError }),
+    });
+  }
+
+  res.json({ ok: true, videoId: String(videoId), r2CleanupPending });
 }));
 
 export default router;

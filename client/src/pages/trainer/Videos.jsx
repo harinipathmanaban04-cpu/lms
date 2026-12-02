@@ -965,7 +965,7 @@ export default function Videos() {
   const specialVideosApi = useApi(
     () => api.get('/trainer/videos/special-received', { course }),
     [course],
-    { events: ['special-video:received', 'video:published', 'quiz:published'] }
+    { events: ['special-video:received', 'video:published', 'quiz:published', 'video:deleted'] }
   );
   const [rejectTarget, setRejectTarget] = useState(null);
   const [rejectReason, setRejectReason] = useState('');

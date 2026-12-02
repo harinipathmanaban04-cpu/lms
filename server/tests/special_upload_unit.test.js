@@ -3,11 +3,12 @@ import mongoose from 'mongoose';
 import { EventEmitter } from 'node:events';
 import { createApp } from '../app.js';
 import { User } from '../models/User.js';
-import { Course } from '../models/Course.js';
-import { Video, Quiz } from '../models/Learning.js';
+import { Course, Team } from '../models/Course.js';
+import { Video, Quiz, QuizAttempt, VideoProgress, StudyMaterial } from '../models/Learning.js';
 import { Notification, ActivityLog } from '../models/Comms.js';
 import { signAccess } from '../middleware/auth.js';
 import { SPECIAL_COURSES } from '../config/specialCourses.js';
+import { r2Enabled } from '../config/env.js';
 
 function invokeApp(app, { method = 'GET', url, headers = {}, body = {} }) {
   return new Promise((resolve, reject) => {
@@ -223,5 +224,99 @@ describe('Special Upload Portal unit & authorization tests (mocked DB/R2)', () =
       headers: { Authorization: `Bearer ${token}` },
     });
     expect(res.status).toBe(403);
+  });
+
+  test('Special Uploader can permanently delete a published video and clean up quiz, progress, materials, and R2', async () => {
+    const sakthi = makeUser();
+    const pyCourseId = oid();
+    const vidId = oid();
+    const quizId = oid();
+
+    jest.spyOn(User, 'findById').mockResolvedValue(sakthi);
+    jest.spyOn(Course, 'find').mockReturnValue({
+      sort: () => ({
+        lean: () => Promise.resolve(SPECIAL_COURSES.map((s) => ({
+          _id: s.title === 'Python Full Stack' ? pyCourseId : oid(),
+          title: s.title,
+          code: s.code,
+          description: s.description,
+          status: 'active',
+        }))),
+      }),
+    });
+
+    const videoDoc = {
+      _id: vidId,
+      title: 'Published Python Video',
+      course: pyCourseId,
+      trainer: trainerId,
+      assignedTrainerIds: [trainerId],
+      uploadedBy: sakthiId,
+      isSpecialUpload: true,
+      status: 'published',
+      specialStatus: 'PUBLISHED_TO_STUDENTS',
+      file: { provider: 'local', key: 'test-key.mp4' },
+      deleteOne: jest.fn().mockResolvedValue({ deletedCount: 1 }),
+    };
+
+    jest.spyOn(Video, 'findOne')
+      .mockResolvedValueOnce(videoDoc)
+      .mockResolvedValueOnce(null); // duplicate delete returns 404
+    jest.spyOn(Quiz, 'findOne').mockResolvedValue({
+      _id: quizId,
+      kind: 'video',
+      deleteOne: jest.fn().mockResolvedValue({ deletedCount: 1 }),
+    });
+    const qaDel = jest.spyOn(QuizAttempt, 'deleteMany').mockResolvedValue({ deletedCount: 2 });
+    const vpDel = jest.spyOn(VideoProgress, 'deleteMany').mockResolvedValue({ deletedCount: 3 });
+    const smUpd = jest.spyOn(StudyMaterial, 'updateMany').mockResolvedValue({ modifiedCount: 1 });
+    jest.spyOn(Course, 'findById').mockReturnValue({ select: () => Promise.resolve({ _id: pyCourseId, trainer: trainerId, trainers: [trainerId] }) });
+    jest.spyOn(Team, 'find').mockReturnValue({ select: () => Promise.resolve([]) });
+    const logSpy = jest.spyOn(ActivityLog, 'create').mockResolvedValue({});
+
+    const token = signAccess(sakthi);
+    const res = await invokeApp(app, {
+      method: 'DELETE',
+      url: `/api/special-upload/videos/${vidId}`,
+      headers: { Authorization: `Bearer ${token}` },
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.body.ok).toBe(true);
+    expect(qaDel).toHaveBeenCalledWith({ quiz: quizId });
+    expect(vpDel).toHaveBeenCalledWith({ video: vidId });
+    expect(smUpd).toHaveBeenCalledWith({ video: vidId }, { $set: { video: null } });
+    expect(videoDoc.deleteOne).toHaveBeenCalledTimes(1);
+    expect(logSpy).toHaveBeenCalled();
+
+    // Duplicate delete returns 404 safely
+    const dupRes = await invokeApp(app, {
+      method: 'DELETE',
+      url: `/api/special-upload/videos/${vidId}`,
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(dupRes.status).toBe(404);
+  });
+
+  test('Students and regular trainers cannot delete videos via /api/special-upload/videos/:id (403)', async () => {
+    const student = makeUser({ _id: oid(), role: 'student' });
+    const trainer = makeUser({ _id: trainerId, role: 'trainer' });
+    const vidId = oid();
+
+    jest.spyOn(User, 'findById').mockResolvedValueOnce(student).mockResolvedValueOnce(trainer);
+
+    const stuRes = await invokeApp(app, {
+      method: 'DELETE',
+      url: `/api/special-upload/videos/${vidId}`,
+      headers: { Authorization: `Bearer ${signAccess(student)}` },
+    });
+    expect(stuRes.status).toBe(403);
+
+    const trRes = await invokeApp(app, {
+      method: 'DELETE',
+      url: `/api/special-upload/videos/${vidId}`,
+      headers: { Authorization: `Bearer ${signAccess(trainer)}` },
+    });
+    expect(trRes.status).toBe(403);
   });
 });

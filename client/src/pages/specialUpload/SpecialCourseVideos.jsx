@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useParams, useOutletContext } from 'react-router-dom';
 import {
-  Upload, Film, Play, RefreshCw, AlertCircle, CheckCircle2, Clock, User, Image as ImageIcon, X, Trash2,
+  Upload, Film, Play, RefreshCw, AlertCircle, CheckCircle2, Clock, User, Image as ImageIcon, X, Trash2, AlertTriangle,
 } from 'lucide-react';
 import { API_BASE as BASE, api, session, upload } from '../../services/api.js';
 import { useApi } from '../../hooks/useApi.js';
@@ -484,16 +484,17 @@ export default function SpecialCourseVideos() {
   const { courseId } = useParams();
   const { reloadCourses } = useOutletContext() || {};
   const toast = useToast();
-  const { data, loading, error, reload } = useApi(
+  const { data, setData, loading, error, reload } = useApi(
     () => api.get(`/special-upload/courses/${courseId}`),
     [courseId],
-    { events: ['special-video:updated', 'video:published'] }
+    { events: ['special-video:updated', 'video:published', 'video:deleted'] }
   );
 
   const [uploadOpen, setUploadOpen] = useState(false);
   const [retryTarget, setRetryTarget] = useState(null);
   const [previewVideo, setPreviewVideo] = useState(null);
-  const [deletingId, setDeletingId] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
 
   if (loading && !data) return <PageLoader label="Loading course videos…" />;
   if (error && !data) return <ErrorState message={error} onRetry={reload} />;
@@ -507,16 +508,20 @@ export default function SpecialCourseVideos() {
     reloadCourses?.();
   };
 
-  const removeVideo = async (v) => {
-    setDeletingId(v._id);
+  const confirmDelete = async () => {
+    if (!deleteTarget || deleting) return;
+    const target = deleteTarget;
+    setDeleting(true);
     try {
-      await api.del(`/special-upload/videos/${v._id}`);
-      toast.success(`Removed "${v.title}"`);
+      await api.del(`/special-upload/videos/${target._id}`);
+      setData((prev) => (prev ? { ...prev, videos: (prev.videos || []).filter((x) => x._id !== target._id) } : prev));
+      toast.success(`"${target.title}" was permanently deleted across all portals and Cloudflare R2.`);
+      setDeleteTarget(null);
       handleDone();
     } catch (e) {
-      toast.error(e.message || 'Could not remove video');
+      toast.error(e.message || 'Could not delete video');
     } finally {
-      setDeletingId(null);
+      setDeleting(false);
     }
   };
 
@@ -547,7 +552,7 @@ export default function SpecialCourseVideos() {
       </div>
 
       {/* Assigned Course Trainer Card */}
-      <div className="card rounded-2xl p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="card card-accent-none rounded-2xl p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-start sm:items-center gap-3.5 min-w-0">
           <div className="h-11 w-11 rounded-xl bg-blue-50 dark:bg-blue-950/60 border border-blue-100 dark:border-blue-900 text-blue-600 dark:text-blue-400 grid place-items-center shrink-0">
             <User className="h-5 w-5" />
@@ -661,48 +666,30 @@ export default function SpecialCourseVideos() {
                 },
                 {
                   key: 'actions',
-                  label: '',
+                  label: 'Actions',
                   render: (v) => (
-                    <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
+                    <div className="flex items-center justify-end gap-2 whitespace-nowrap">
                       {['UPLOAD_FAILED', 'PROCESSING_FAILED'].includes(v.specialStatus) ? (
-                        <>
-                          <button
-                            type="button"
-                            className="btn-soft btn-sm text-amber-700"
-                            onClick={() => { setRetryTarget(v); setUploadOpen(true); }}
-                          >
-                            <RefreshCw className="h-3.5 w-3.5" /> Retry
-                          </button>
-                          <button
-                            type="button"
-                            disabled={deletingId === v._id}
-                            className="btn-ghost btn-sm !px-2 text-rose-600 hover:bg-rose-50"
-                            title="Remove failed upload"
-                            onClick={() => removeVideo(v)}
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
-                        </>
-                      ) : (
-                        <>
-                          {v.specialStatus !== 'UPLOADING' && (
-                            <button type="button" className="btn-primary btn-sm" onClick={() => setPreviewVideo(v)}>
-                              <Play className="h-3.5 w-3.5" /> Preview
-                            </button>
-                          )}
-                          {v.status !== 'published' && v.specialStatus !== 'PUBLISHED_TO_STUDENTS' && (
-                            <button
-                              type="button"
-                              disabled={deletingId === v._id}
-                              className="btn-ghost btn-sm !px-2 text-rose-600 hover:bg-rose-50"
-                              title="Remove upload"
-                              onClick={() => removeVideo(v)}
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </button>
-                          )}
-                        </>
+                        <button
+                          type="button"
+                          className="btn-soft btn-sm text-amber-700"
+                          onClick={() => { setRetryTarget(v); setUploadOpen(true); }}
+                        >
+                          <RefreshCw className="h-3.5 w-3.5" /> Retry
+                        </button>
+                      ) : v.specialStatus !== 'UPLOADING' && (
+                        <button type="button" className="btn-primary btn-sm" onClick={() => setPreviewVideo(v)}>
+                          <Play className="h-3.5 w-3.5" /> Preview
+                        </button>
                       )}
+                      <button
+                        type="button"
+                        className="btn-ghost btn-sm text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 border border-rose-200 dark:border-rose-900/50"
+                        title="Delete video permanently"
+                        onClick={() => setDeleteTarget(v)}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" /> Delete
+                      </button>
                     </div>
                   ),
                 },
@@ -723,6 +710,46 @@ export default function SpecialCourseVideos() {
       )}
 
       <SpecialVideoPreviewModal video={previewVideo} onClose={() => setPreviewVideo(null)} />
+
+      <Modal
+        open={Boolean(deleteTarget)}
+        onClose={deleting ? undefined : () => setDeleteTarget(null)}
+        dismissable={!deleting}
+        size="md"
+        title={deleteTarget?.status === 'published' || deleteTarget?.specialStatus === 'PUBLISHED_TO_STUDENTS' ? 'Delete Published Video?' : 'Delete Video?'}
+        subtitle={deleteTarget ? `${deleteTarget.title} · ${course.title}` : ''}
+        footer={
+          <>
+            <button type="button" className="btn-ghost" disabled={deleting} onClick={() => setDeleteTarget(null)}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={deleting}
+              onClick={confirmDelete}
+              className="btn-primary bg-rose-600 hover:bg-rose-700 border-rose-600 text-white"
+            >
+              {deleting ? <Spinner className="h-4 w-4 text-white" /> : <Trash2 className="h-4 w-4" />}
+              <span>{deleting ? 'Deleting…' : 'Delete Permanently'}</span>
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-3 text-sm text-[#142B38] dark:text-slate-200">
+          <div className="flex items-start gap-2.5 p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-rose-800 dark:text-rose-300 text-xs">
+            <AlertTriangle className="h-4 w-4 text-rose-600 shrink-0 mt-0.5" />
+            <span>Are you sure you want to permanently delete this video? This action cannot be undone.</span>
+          </div>
+          <p className="text-xs font-semibold text-[#526B78] dark:text-slate-400">This action will:</p>
+          <ul className="list-disc pl-5 space-y-1 text-xs text-[#526B78] dark:text-slate-300">
+            <li>Remove the video from the assigned trainer&apos;s portal.</li>
+            <li>Remove the video from all assigned students&apos; portals.</li>
+            <li>Remove it from the course video list.</li>
+            <li>Prevent students from accessing its video URL.</li>
+            <li>Remove its associated Cloudflare R2 video object.</li>
+          </ul>
+        </div>
+      </Modal>
     </div>
   );
 }
