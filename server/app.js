@@ -28,6 +28,7 @@ import adminMonitor from './routes/adminMonitor.js';
 import { trainerAssignments, studentAssignments, adminAssignments, assignmentFilesRouter } from './routes/assignments.js';
 import storageRouter from './routes/storage.js';
 import enquiries from './routes/enquiries.js';
+import specialUpload from './routes/specialUpload.js';
 
 export function createApp() {
   const app = express();
@@ -84,6 +85,7 @@ export function createApp() {
   app.use('/api/certificates', certificates);
   app.use('/api/storage', storageRouter);
   app.use('/api/enquiries', enquiries);
+  app.use('/api/special-upload', specialUpload);
 
   // Optional single-process deployment: serve the built React app and fall back to index.html for client routes.
   const dist = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'client', 'dist');

@@ -11,19 +11,57 @@ const fileSub = {
   size: Number,
 };
 
+export const SPECIAL_VIDEO_STATUSES = [
+  'UPLOADING',
+  'UPLOADED',
+  'AWAITING_TRAINER_REVIEW',
+  'TRAINER_REVIEWED',
+  'QUIZ_ADDED',
+  'READY_TO_PUBLISH',
+  'PUBLISHED_TO_STUDENTS',
+  'UPLOAD_FAILED',
+  'PROCESSING_FAILED',
+  'REJECTED_BY_TRAINER',
+  'AWAITING_TRAINER_ASSIGNMENT',
+  'DRAFT',
+];
+
+const specialStatusHistorySub = new Schema(
+  {
+    status: { type: String, enum: SPECIAL_VIDEO_STATUSES, required: true },
+    note: { type: String, default: '', maxlength: 500 },
+    by: ref('User', { default: null }),
+    at: { type: Date, default: Date.now },
+  },
+  { _id: false }
+);
+
 const videoSchema = new Schema(
   {
     course: ref('Course', { required: true, index: true }),
-    trainer: ref('User', { required: true, index: true }),
+    trainer: ref('User', { required: function () { return !this.isSpecialUpload; }, default: null, index: true }),
+    assignedTrainerIds: [ref('User')],
     uploadedBy: ref('User', { default: null, index: true }),
     uploadedByName: { type: String, default: '' },
+    uploaderRole: { type: String, enum: ['trainer', 'admin', 'SPECIAL_UPLOAD_TRAINER'], default: 'trainer' },
+    uploaderEmail: { type: String, default: '' },
+    isSpecialUpload: { type: Boolean, default: false, index: true },
     chapterTitle: { type: String, required: true, trim: true, maxlength: 160 },
     title: { type: String, required: true, trim: true, maxlength: 200 },
     description: { type: String, default: '', maxlength: 4000 },
     sequence: { type: Number, required: true }, // global unlock order within the course
     durationSec: { type: Number, required: true, min: 1 },
     file: fileSub,
+    thumbnail: fileSub,
     status: { type: String, enum: ['draft', 'published'], default: 'draft', index: true },
+    specialStatus: { type: String, enum: SPECIAL_VIDEO_STATUSES, default: 'DRAFT', index: true },
+    specialStatusHistory: [specialStatusHistorySub],
+    uploadError: { type: String, default: '', maxlength: 1000 },
+    rejectionReason: { type: String, default: '', maxlength: 1000 },
+    reviewedBy: ref('User', { default: null }),
+    reviewedAt: { type: Date, default: null },
+    r2UploadId: { type: String, default: '' },
+    verifiedInR2: { type: Boolean, default: false },
     publishedAt: Date,
     transcript: { type: String, default: '', maxlength: 60000 },
     transcriptStatus: { type: String, enum: ['none', 'pending', 'processing', 'completed', 'failed'], default: 'none' },

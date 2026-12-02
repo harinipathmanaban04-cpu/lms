@@ -2,14 +2,15 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { User } from '../models/User.js';
 import { Team, Course, courseTrainerIds, courseTrainerList, courseQueryForTrainer } from '../models/Course.js';
-import { Video, VideoProgress, Quiz, QuizAttempt, Certificate } from '../models/Learning.js';
+import { Video, VideoProgress, Quiz, QuizAttempt, Certificate, StudyMaterial, Assignment, AssignmentSubmission } from '../models/Learning.js';
+import { LiveClass } from '../models/Comms.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
 import { uploadImage, cleanup } from '../middleware/upload.js';
 import { asyncHandler, validate, ApiError, mustId, uniqIds, pct, round, escapeRegex } from '../utils/http.js';
 import { notifyUsers } from '../services/notify.js';
 import { logActivity } from '../services/activity.js';
 import { emitToUsers } from '../services/realtime.js';
-import { persistPublicImage, deletePublicImage } from '../services/storage.js';
+import { persistPublicImage, deletePublicImage, deleteStored } from '../services/storage.js';
 import { studentMetrics, studentDetail } from '../services/metrics.js';
 import { isOnline } from '../sockets/index.js';
 import { reassignCourseContent } from '../services/trainerDeletion.js';
@@ -155,6 +156,27 @@ async function announceCourse(admin, course) {
   if (ch.added.length) {
     await notifyUsers(ch.added, { title: 'New course assigned', body: course.title, type: 'course_assignment', link: '/trainer/courses', sender: admin._id });
 
+    // Deliver any special-upload videos that were awaiting trainer assignment for this course
+    const awaiting = await Video.find({ course: course._id, isSpecialUpload: true, specialStatus: 'AWAITING_TRAINER_ASSIGNMENT' });
+    if (awaiting.length) {
+      const nowIds = ch.now;
+      for (const v of awaiting) {
+        v.trainer = nowIds[0];
+        v.assignedTrainerIds = nowIds;
+        v.specialStatus = 'AWAITING_TRAINER_REVIEW';
+        v.specialStatusHistory = v.specialStatusHistory || [];
+        v.specialStatusHistory.push({ status: 'AWAITING_TRAINER_REVIEW', note: 'Trainer assigned to course', by: admin._id, at: new Date() });
+        await v.save();
+      }
+      await notifyUsers(ch.added, {
+        title: 'Special upload videos awaiting review',
+        body: `${awaiting.length} uploaded video(s) for ${course.title} are ready for your review.`,
+        type: 'special_video_received',
+        link: '/trainer/videos',
+        sender: admin._id,
+      });
+    }
+
     // Only notify students who are genuinely new to this active course (not already enrolled via previous trainers, and not already started/completed)
     if (addedStuIds.length && course.status === 'active') {
       const [prevTeams, existingProg, existingCerts] = await Promise.all([
@@ -250,8 +272,47 @@ router.post('/courses/:id/image', (req, res, next) => uploadImage(req, res, next
 router.delete('/courses/:id', asyncHandler(async (req, res) => {
   const course = await Course.findById(mustId(req.params.id));
   if (!course) throw new ApiError(404, 'Course not found');
-  if (await Video.exists({ course: course._id })) throw new ApiError(409, 'This course has videos. Archive it instead of deleting it.');
+
+  const [videos, materials, assignments] = await Promise.all([
+    Video.find({ course: course._id }).select('file thumbnail').lean(),
+    StudyMaterial.find({ course: course._id }).select('file').lean(),
+    Assignment.find({ course: course._id }).select('referenceFiles').lean(),
+  ]);
+
+  // Clean up stored files (R2 / local) without failing if an object is already missing
+  const fileCleanups = [];
+  for (const v of videos) {
+    if (v.file?.key) fileCleanups.push(deleteStored(v.file).catch(() => {}));
+    if (v.thumbnail?.key) fileCleanups.push(deleteStored(v.thumbnail).catch(() => {}));
+  }
+  for (const m of materials) {
+    if (m.file?.key) fileCleanups.push(deleteStored(m.file).catch(() => {}));
+  }
+  for (const a of assignments) {
+    for (const rf of (a.referenceFiles || [])) {
+      if (rf?.key) fileCleanups.push(deleteStored(rf).catch(() => {}));
+    }
+  }
+  if (course.image) fileCleanups.push(deletePublicImage(course.image).catch(() => {}));
+  await Promise.all(fileCleanups);
+
+  await Promise.all([
+    Video.deleteMany({ course: course._id }),
+    VideoProgress.deleteMany({ course: course._id }),
+    Quiz.deleteMany({ course: course._id }),
+    QuizAttempt.deleteMany({ course: course._id }),
+    StudyMaterial.deleteMany({ course: course._id }),
+    Assignment.deleteMany({ course: course._id }),
+    AssignmentSubmission.deleteMany({ course: course._id }),
+    LiveClass.deleteMany({ course: course._id }),
+    Certificate.deleteMany({ course: course._id }),
+  ]);
+
+  const tIds = courseTrainerIds(course);
   await course.deleteOne();
+  if (tIds.length) {
+    emitToUsers(tIds, 'assignment:changed', { type: 'course_deleted', courseId: String(course._id) });
+  }
   await logActivity(req.user, 'course_delete', { entity: 'course', entityId: course._id, detail: course.title });
   res.json({ ok: true });
 }));

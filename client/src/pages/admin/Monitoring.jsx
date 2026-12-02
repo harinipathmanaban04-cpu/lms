@@ -71,7 +71,12 @@ export function AdminVideos() {
         ) },
         { key: 'c', label: 'Course', render: (v) => v.course?.title }, { key: 'tr', label: 'Trainer', render: (v) => v.trainer?.name },
         { key: 'u', label: 'Uploaded', render: (v) => fmtDate(v.createdAt) }, { key: 'd', label: 'Duration', render: (v) => duration(v.durationSec) },
-        { key: 's', label: 'Status', render: (v) => <StatusBadge status={v.status} /> }, { key: 'a', label: 'Assigned', render: (v) => v.assignedStudents },
+        { key: 's', label: 'Status', render: (v) => (
+          <div className="flex flex-col gap-1 items-start">
+            <StatusBadge status={v.status} />
+            {v.isSpecialUpload && <StatusBadge status={v.specialStatus || 'DRAFT'} />}
+          </div>
+        ) }, { key: 'a', label: 'Assigned', render: (v) => v.assignedStudents },
         { key: 'cp', label: 'Completed', render: (v) => <div className="w-28"><p className="text-xs mb-1 font-semibold">{v.completedStudents}/{v.assignedStudents}</p><ProgressBar value={v.assignedStudents ? (v.completedStudents / v.assignedStudents) * 100 : 0} height="h-1.5" /></div> },
         { key: 'x', label: '', render: (v) => (
           <div className="flex items-center gap-1.5 justify-end">

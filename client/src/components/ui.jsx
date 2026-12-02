@@ -153,6 +153,18 @@ const STATUS_TONE = {
   overdue: 'red',
   resubmission_required: 'amber',
   resubmission_requested: 'amber',
+  UPLOADING: 'blue',
+  UPLOADED: 'teal',
+  AWAITING_TRAINER_REVIEW: 'amber',
+  TRAINER_REVIEWED: 'teal',
+  QUIZ_ADDED: 'purple',
+  READY_TO_PUBLISH: 'blue',
+  PUBLISHED_TO_STUDENTS: 'green',
+  UPLOAD_FAILED: 'red',
+  PROCESSING_FAILED: 'red',
+  REJECTED_BY_TRAINER: 'red',
+  AWAITING_TRAINER_ASSIGNMENT: 'amber',
+  DRAFT: 'slate',
 };
 
 export const StatusBadge = ({ status, label }) => (
@@ -958,7 +970,7 @@ export function Menu({ trigger, children, align = 'right', width = 'w-56' }) {
 
   return (
     <div className="relative inline-block" ref={ref}>
-      <div onClick={() => setOpen((o) => !o)}>{trigger(open)}</div>
+      <div onClick={() => setOpen((o) => !o)}>{typeof trigger === 'function' ? trigger(open) : trigger}</div>
       {open && pos && createPortal(
         <div
           ref={menuRef}

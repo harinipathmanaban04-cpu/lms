@@ -251,8 +251,8 @@ function NotificationBell({ base }) {
   );
 }
 
-export default function PortalLayout({ role }) {
-  const cfg = NAV[role];
+export default function PortalLayout({ role, customCfg, outletContext }) {
+  const cfg = customCfg || NAV[role];
   const { user, logout } = useAuth();
   const nav = useNavigate();
   const loc = useLocation();
@@ -278,7 +278,7 @@ export default function PortalLayout({ role }) {
   }, [loc.pathname, cfg]);
 
   const refreshChat = () => {
-    if (role !== 'admin') {
+    if (role !== 'admin' && role !== 'SPECIAL_UPLOAD_TRAINER') {
       api
         .get('/chat/conversations', null, { silent: true })
         .then((r) => setChatUnread(r.totalUnread))
@@ -317,6 +317,12 @@ export default function PortalLayout({ role }) {
         { to: '/trainer/students', label: 'Students', icon: Users },
         { to: '/trainer/courses', label: 'Courses', icon: BookOpen },
         { isAction: true, label: 'More', icon: Sparkles, onClick: () => setMobile(true) },
+      ];
+    }
+    if (role === 'SPECIAL_UPLOAD_TRAINER') {
+      return [
+        { to: '/special-upload/dashboard', label: 'Dashboard', icon: LayoutGrid, end: true },
+        { isAction: true, label: 'Courses (13)', icon: BookOpen, onClick: () => setMobile(true) },
       ];
     }
     return [
@@ -527,7 +533,7 @@ export default function PortalLayout({ role }) {
           key={loc.pathname.split('/').slice(0, 4).join('/')}
         >
           <ErrorBoundary>
-            <Outlet />
+            <Outlet context={outletContext} />
           </ErrorBoundary>
         </main>
 

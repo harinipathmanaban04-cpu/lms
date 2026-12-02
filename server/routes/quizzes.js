@@ -421,6 +421,22 @@ router.post('/video/:videoId', validate(z.object({
     { upsert: true, new: true, setDefaultsOnInsert: true }
   );
   v.quizStatus = 'ready'; v.quizSource = 'manual'; v.quizError = '';
+  if (v.isSpecialUpload && v.status !== 'published') {
+    const nextStatus = req.body.questions?.length === config.videoQuizSize ? 'READY_TO_PUBLISH' : 'QUIZ_ADDED';
+    v.specialStatus = nextStatus;
+    v.specialStatusHistory = v.specialStatusHistory || [];
+    v.specialStatusHistory.push({ status: nextStatus, note: `Quiz saved (${req.body.questions?.length || 0} questions)`, by: req.user._id, at: new Date() });
+    if (v.uploadedBy) {
+      await notifyUsers([v.uploadedBy], {
+        title: 'Quiz added to your uploaded video',
+        body: `${req.user.name} added a quiz to "${v.title}".`,
+        type: 'quiz_added',
+        link: `/special-upload/courses/${v.course}`,
+        sender: req.user._id,
+      });
+      emitToUser(String(v.uploadedBy), 'special-video:updated', { videoId: String(v._id), specialStatus: nextStatus });
+    }
+  }
   await v.save();
   res.status(201).json({ quiz });
 }));

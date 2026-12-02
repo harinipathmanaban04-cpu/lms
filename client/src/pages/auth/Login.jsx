@@ -40,7 +40,7 @@ export default function Login() {
     }
   }, []);
 
-  if (user) return <Navigate to={`/${user.role}`} replace />;
+  if (user) return <Navigate to={user.role === 'SPECIAL_UPLOAD_TRAINER' ? '/special-upload/dashboard' : `/${user.role}`} replace />;
 
   const submit = async (e) => {
     e.preventDefault();
@@ -61,7 +61,8 @@ export default function Login() {
       }
 
       const u = await login(email.trim(), password);
-      nav(loc.state?.from?.startsWith(`/${u.role}`) ? loc.state.from : `/${u.role}`, { replace: true });
+      const dest = u.role === 'SPECIAL_UPLOAD_TRAINER' ? '/special-upload/dashboard' : (loc.state?.from?.startsWith(`/${u.role}`) ? loc.state.from : `/${u.role}`);
+      nav(dest, { replace: true });
     } catch (err) {
       setError(err.message || 'Invalid email or password');
     } finally {

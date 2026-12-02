@@ -21,7 +21,7 @@ const loginLimiter = rateLimit({
 const loginSchema = z.object({
   email: z.string().trim().toLowerCase().email('Enter a valid email address'),
   password: z.string().min(1, 'Enter your password').max(200, 'Password is too long'),
-  portal: z.enum(['admin', 'trainer', 'student']).optional(),
+  portal: z.enum(['admin', 'trainer', 'student', 'SPECIAL_UPLOAD_TRAINER']).optional(),
 });
 
 export async function publicUser(user) {

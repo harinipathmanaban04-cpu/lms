@@ -1,6 +1,7 @@
 import { User } from '../models/User.js';
 import { Team } from '../models/Course.js';
 import { config } from '../config/env.js';
+import { ensureSpecialUploadCourses } from '../config/specialCourses.js';
 
 export async function sanitizeTeams() {
   try {
@@ -32,6 +33,43 @@ export async function ensureSpecialTrainerPermissions() {
   }
 }
 
+export async function ensureSpecialUploadTrainer() {
+  try {
+    const email = config.specialUploader?.email || 'sakthiganesh@ecofriendlytech.com';
+    const name = config.specialUploader?.name || 'Sakthiganesh';
+    const password = config.specialUploader?.password || '';
+    if (!email) return null;
+
+    let user = await User.findOne({ email });
+    if (!user) {
+      if (!password) {
+        console.warn(`Special Upload Trainer (${email}) not created: SPECIAL_UPLOAD_TRAINER_PASSWORD is not set.`);
+        return null;
+      }
+      user = await User.create({
+        name,
+        email,
+        role: 'SPECIAL_UPLOAD_TRAINER',
+        status: 'active',
+        mustChangePassword: true,
+        passwordHash: await User.hash(password),
+      });
+      console.log(`Special Upload Trainer created: ${email}`);
+    } else if (user.role !== 'admin' && user.role !== 'SPECIAL_UPLOAD_TRAINER') {
+      user.role = 'SPECIAL_UPLOAD_TRAINER';
+      user.status = 'active';
+      if (!user.firstLoginAt) user.mustChangePassword = true;
+      await user.save();
+      console.log(`Special Upload Trainer role provisioned for ${email}`);
+    }
+    await ensureSpecialUploadCourses();
+    return user;
+  } catch (err) {
+    console.warn('Special upload trainer provisioning notice:', err.message);
+    return null;
+  }
+}
+
 /** Creates the first Super Admin from ADMIN_EMAIL / ADMIN_PASSWORD when no admin exists. The only account that is not created through the portal. */
 export async function ensureAdmin() {
   const { email, password, name } = config.adminSeed;
@@ -41,6 +79,7 @@ export async function ensureAdmin() {
     }
     await sanitizeTeams();
     await ensureSpecialTrainerPermissions();
+    await ensureSpecialUploadTrainer();
     return null;
   }
   let admin = await User.findOne({ email });
@@ -57,5 +96,6 @@ export async function ensureAdmin() {
   }
   await sanitizeTeams();
   await ensureSpecialTrainerPermissions();
+  await ensureSpecialUploadTrainer();
   return admin;
 }

@@ -962,10 +962,18 @@ export default function Videos() {
     [course, status],
     { events: ['quiz:published', 'quiz:generation'] }
   );
+  const specialVideosApi = useApi(
+    () => api.get('/trainer/videos/special-received', { course }),
+    [course],
+    { events: ['special-video:received', 'video:published', 'quiz:published'] }
+  );
+  const [rejectTarget, setRejectTarget] = useState(null);
+  const [rejectReason, setRejectReason] = useState('');
 
   const cl = courses.data?.items || [];
   const allVideos = data?.items || [];
   const allQuizzes = quizzesApi.data?.items || [];
+  const specialVideos = specialVideosApi.data?.items || [];
 
   const chapters = useMemo(() => {
     const set = new Set();
@@ -1001,6 +1009,7 @@ export default function Videos() {
   const reloadAll = () => {
     refresh();
     quizzesApi.refresh();
+    specialVideosApi.refresh();
   };
 
   const act = async (fn, ok) => {
@@ -1089,6 +1098,130 @@ export default function Videos() {
           </>
         }
       />
+
+      {/* SECTION 0: VIDEOS RECEIVED FROM SPECIAL UPLOADER */}
+      <SectionCard
+        title="Videos Received from Special Uploader"
+        subtitle={`${specialVideos.length} video${specialVideos.length === 1 ? '' : 's'} received for your assigned courses`}
+        accent="teal"
+        bodyClass="p-0"
+      >
+        {specialVideos.length === 0 ? (
+          <div className="p-6">
+            <EmptyState
+              compact
+              title="No videos received from Special Uploader yet"
+              text="When Sakthiganesh uploads a video to one of your assigned courses, it will appear here for review, quiz creation, and publishing."
+            />
+          </div>
+        ) : (
+          <ul className="divide-y divide-[#DFECEB]">
+            {specialVideos.map((v) => (
+              <li key={v._id} className="px-5 py-3.5 flex flex-wrap items-center gap-x-4 gap-y-2.5 hover:bg-[#F1FAF9] transition">
+                <button
+                  type="button"
+                  onClick={() => setModal({ type: 'previewVideo', video: v })}
+                  className="h-11 w-16 rounded-xl bg-blue-50 border border-blue-200 text-blue-600 grid place-items-center shrink-0 hover:bg-blue-600 hover:text-white transition cursor-pointer"
+                  title="Preview video"
+                >
+                  <Film className="h-5 w-5" />
+                </button>
+                <div className="min-w-[220px] flex-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <p className="font-semibold text-[#142B38]">{v.title}</p>
+                    <Badge tone="blue">#{v.sequence}</Badge>
+                    {v.uploadedByName && <Badge tone="slate">From {v.uploadedByName}</Badge>}
+                  </div>
+                  <p className="text-xs text-[#667984] mt-0.5">
+                    {v.course?.title} · {v.chapterTitle} · {duration(v.durationSec)} · Uploaded {fmtDate(v.createdAt)}
+                  </p>
+                  {v.description && <p className="text-xs text-[#8CA0AB] line-clamp-1 mt-0.5">{v.description}</p>}
+                  {v.rejectionReason && <p className="text-xs text-rose-600 mt-0.5">Rejection reason: {v.rejectionReason}</p>}
+                </div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <StatusBadge status={v.specialStatus || v.status} />
+                  {v.quiz ? (
+                    <Badge tone={v.quiz.status === 'published' ? 'green' : 'amber'}>
+                      Quiz ({v.quiz.questionCount}/5)
+                    </Badge>
+                  ) : (
+                    <Badge tone="slate">Quiz Not Added</Badge>
+                  )}
+                </div>
+                <div className="flex items-center gap-1.5 ml-auto flex-wrap">
+                  <button type="button" className="btn-ghost btn-sm !px-2" title="Move up" onClick={() => act(() => api.post(`/trainer/videos/${v._id}/move`, { direction: 'up' }))}>
+                    <ArrowUp className="h-3.5 w-3.5" />
+                  </button>
+                  <button type="button" className="btn-ghost btn-sm !px-2" title="Move down" onClick={() => act(() => api.post(`/trainer/videos/${v._id}/move`, { direction: 'down' }))}>
+                    <ArrowDown className="h-3.5 w-3.5" />
+                  </button>
+                  <button type="button" className="btn-soft btn-sm" onClick={() => setModal({ type: 'previewVideo', video: v })}>
+                    <Eye className="h-3.5 w-3.5" />Preview
+                  </button>
+                  {v.specialStatus === 'AWAITING_TRAINER_REVIEW' && (
+                    <>
+                      <button type="button" className="btn-soft btn-sm text-emerald-700" onClick={() => act(() => api.post(`/trainer/videos/${v._id}/approve`), 'Video approved')}>
+                        <CheckCircle2 className="h-3.5 w-3.5" />Approve
+                      </button>
+                      <button type="button" className="btn-ghost btn-sm text-rose-600" onClick={() => { setRejectTarget(v); setRejectReason(''); }}>
+                        <X className="h-3.5 w-3.5" />Reject
+                      </button>
+                    </>
+                  )}
+                  <button type="button" className="btn-soft btn-sm" onClick={() => setModal({ type: 'quizReview', video: v, initialTab: 'edit' })}>
+                    <Plus className="h-3.5 w-3.5" />{v.quiz ? 'Edit Quiz' : 'Add Quiz'}
+                  </button>
+                  {v.status === 'published' ? (
+                    <button type="button" className="btn-ghost btn-sm" onClick={() => act(() => api.post(`/trainer/videos/${v._id}/unpublish`, { independent: !v.quiz }), 'Video unpublished')}>
+                      <EyeOff className="h-3.5 w-3.5" />Unpublish
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn-primary btn-sm"
+                      onClick={() => act(() => api.post(`/trainer/videos/${v._id}/publish`, { independent: !v.quiz }), 'Published to students')}
+                    >
+                      <Rocket className="h-3.5 w-3.5" />Publish
+                    </button>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </SectionCard>
+
+      {rejectTarget && (
+        <Modal
+          open
+          onClose={() => setRejectTarget(null)}
+          title={`Reject "${rejectTarget.title}"`}
+          subtitle="Provide feedback for Sakthiganesh explaining why this video was rejected."
+          footer={
+            <>
+              <button type="button" className="btn-ghost" onClick={() => setRejectTarget(null)}>Cancel</button>
+              <button
+                type="button"
+                className="btn-primary bg-rose-600 hover:bg-rose-700"
+                onClick={async () => {
+                  if (rejectReason.trim().length < 2) return toast.error('Enter a reason for rejection');
+                  await act(() => api.post(`/trainer/videos/${rejectTarget._id}/reject`, { reason: rejectReason.trim() }), 'Video rejected');
+                  setRejectTarget(null);
+                }}
+              >
+                Confirm Reject
+              </button>
+            </>
+          }
+        >
+          <textarea
+            className="input min-h-[90px]"
+            value={rejectReason}
+            onChange={(e) => setRejectReason(e.target.value)}
+            placeholder="e.g. Audio is out of sync after 12:00, please re-upload."
+          />
+        </Modal>
+      )}
 
       {/* SECTION 1: VIDEOS */}
       <SectionCard

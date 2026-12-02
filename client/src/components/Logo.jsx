@@ -10,6 +10,7 @@ export function getPortalSubtitle(role) {
   if (r === 'admin') return 'ADMIN PORTAL';
   if (r === 'trainer') return 'TRAINER PORTAL';
   if (r === 'student') return 'STUDENT PORTAL';
+  if (r === 'special_upload_trainer') return 'SPECIAL UPLOAD PORTAL';
   return 'ADMIN PORTAL';
 }
 

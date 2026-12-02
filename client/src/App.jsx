@@ -48,16 +48,21 @@ const SMaterials = L(() => import('./pages/student/Misc.jsx').then((m) => ({ def
 const SPerf = L(() => import('./pages/student/Performance.jsx'));
 const SCerts = L(() => import('./pages/student/Misc.jsx').then((m) => ({ default: m.StudentCertificates })));
 const Learn = L(() => import('./pages/student/Learn.jsx'));
+const SpecialUploadLayout = L(() => import('./pages/specialUpload/SpecialUploadLayout.jsx'));
+const SpecialUploadDashboard = L(() => import('./pages/specialUpload/SpecialUploadDashboard.jsx'));
+const SpecialCourseVideos = L(() => import('./pages/specialUpload/SpecialCourseVideos.jsx'));
+
+const roleHome = (role) => (role === 'SPECIAL_UPLOAD_TRAINER' ? '/special-upload/dashboard' : `/${role}`);
 
 function Guard({ role, children }) {
   const { user, booting } = useAuth();
   const loc = useLocation();
   if (booting) return <PageLoader label="Loading your workspace…" />;
   if (!user) return <Navigate to="/login" state={{ from: loc.pathname }} replace />;
-  if (user.role !== role) return <Navigate to={`/${user.role}`} replace />;
+  if (user.role !== role) return <Navigate to={roleHome(user.role)} replace />;
   return children;
 }
-const NotFound = () => { const { user } = useAuth(); return <Navigate to={user ? `/${user.role}` : '/login'} replace />; };
+const NotFound = () => { const { user } = useAuth(); return <Navigate to={user ? roleHome(user.role) : '/login'} replace />; };
 
 function AppRoutes() {
   return (
@@ -119,6 +124,14 @@ function AppRoutes() {
           <Route path="chat" element={<Chat role="student" />} />
           <Route path="notifications" element={<Notifications />} />
           <Route path="profile" element={<Profile role="student" />} />
+        </Route>
+
+        <Route path="/special-upload" element={<Guard role="SPECIAL_UPLOAD_TRAINER"><SpecialUploadLayout /></Guard>}>
+          <Route index element={<Navigate to="/special-upload/dashboard" replace />} />
+          <Route path="dashboard" element={<SpecialUploadDashboard />} />
+          <Route path="courses/:courseId" element={<SpecialCourseVideos />} />
+          <Route path="notifications" element={<Notifications />} />
+          <Route path="profile" element={<Profile role="SPECIAL_UPLOAD_TRAINER" />} />
         </Route>
         <Route path="*" element={<NotFound />} />
       </Routes>

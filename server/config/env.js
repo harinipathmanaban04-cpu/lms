@@ -55,6 +55,11 @@ export const config = {
     password: process.env.ADMIN_PASSWORD || '',
     name: process.env.ADMIN_NAME || 'Super Admin',
   },
+  specialUploader: {
+    email: (process.env.SPECIAL_UPLOAD_TRAINER_EMAIL || 'sakthiganesh@ecofriendlytech.com').trim().toLowerCase(),
+    password: process.env.SPECIAL_UPLOAD_TRAINER_PASSWORD || '',
+    name: (process.env.SPECIAL_UPLOAD_TRAINER_NAME || 'Sakthiganesh').trim(),
+  },
 };
 
 export const cloudinaryEnabled = () => Boolean(config.cloudinary.name && config.cloudinary.key && config.cloudinary.secret);

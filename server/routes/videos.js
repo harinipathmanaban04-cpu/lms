@@ -61,6 +61,11 @@ export async function publishVideoOnly(trainer, video) {
   const first = video.status !== 'published';
   video.status = 'published';
   video.publishedAt = video.publishedAt || new Date();
+  if (video.isSpecialUpload) {
+    video.specialStatus = 'PUBLISHED_TO_STUDENTS';
+    video.specialStatusHistory = video.specialStatusHistory || [];
+    video.specialStatusHistory.push({ status: 'PUBLISHED_TO_STUDENTS', note: 'Published to students by trainer', by: trainer._id, at: new Date() });
+  }
   await video.save();
   const students = await studentIdsOfCourse(video.course);
   const payload = { videoId: String(video._id), courseId: String(video.course), title: video.title };
@@ -68,6 +73,10 @@ export async function publishVideoOnly(trainer, video) {
   emitToAdmins('video:published', payload);
   if (first) {
     await notifyUsers(students, { title: 'New video published', body: video.title, type: 'video_published', link: `/student/learn/${video.course}`, sender: trainer._id });
+    if (video.isSpecialUpload && video.uploadedBy) {
+      await notifyUsers([video.uploadedBy], { title: 'Video published to students', body: `"${video.title}" was published by ${trainer.name || 'the assigned trainer'}.`, type: 'video_published', link: `/special-upload/courses/${video.course}`, sender: trainer._id });
+      emitToUser(String(video.uploadedBy), 'special-video:updated', { videoId: String(video._id), specialStatus: 'PUBLISHED_TO_STUDENTS' });
+    }
   }
   await logActivity(trainer, 'video_publish', { entity: 'video', entityId: video._id, detail: video.title });
   return video;
@@ -90,6 +99,11 @@ export async function publishVideoQuiz(trainer, video) {
   const first = video.status !== 'published';
   video.status = 'published';
   video.publishedAt = video.publishedAt || new Date();
+  if (video.isSpecialUpload) {
+    video.specialStatus = 'PUBLISHED_TO_STUDENTS';
+    video.specialStatusHistory = video.specialStatusHistory || [];
+    video.specialStatusHistory.push({ status: 'PUBLISHED_TO_STUDENTS', note: 'Published with quiz to students by trainer', by: trainer._id, at: new Date() });
+  }
   quiz.status = 'published';
   quiz.publishedAt = new Date();
   await Promise.all([video.save(), quiz.save()]);
@@ -101,6 +115,10 @@ export async function publishVideoQuiz(trainer, video) {
   if (first) {
     await notifyUsers(students, { title: 'New video published', body: video.title, type: 'video_published', link: `/student/learn/${video.course}`, sender: trainer._id });
     await notifyUsers(students, { title: 'New quiz published', body: quiz.title, type: 'quiz_published', link: `/student/learn/${video.course}`, sender: trainer._id });
+    if (video.isSpecialUpload && video.uploadedBy) {
+      await notifyUsers([video.uploadedBy], { title: 'Video & quiz published to students', body: `"${video.title}" and its quiz were published by ${trainer.name || 'the assigned trainer'}.`, type: 'video_published', link: `/special-upload/courses/${video.course}`, sender: trainer._id });
+      emitToUser(String(video.uploadedBy), 'special-video:updated', { videoId: String(video._id), specialStatus: 'PUBLISHED_TO_STUDENTS' });
+    }
   }
   await logActivity(trainer, 'video_publish', { entity: 'video', entityId: video._id, detail: video.title });
   return quiz;
@@ -108,6 +126,11 @@ export async function publishVideoQuiz(trainer, video) {
 
 export async function unpublishVideoQuiz(trainer, video) {
   video.status = 'draft';
+  if (video.isSpecialUpload) {
+    video.specialStatus = 'READY_TO_PUBLISH';
+    video.specialStatusHistory = video.specialStatusHistory || [];
+    video.specialStatusHistory.push({ status: 'READY_TO_PUBLISH', note: 'Unpublished by trainer', by: trainer._id, at: new Date() });
+  }
   await video.save();
   const quiz = await Quiz.findOne({ video: video._id });
   if (quiz) {
@@ -144,6 +167,81 @@ async function ownVideo(req) {
 
 /* ---------------------------------------------------------------- trainer CRUD */
 trainerVideos.use(authenticate, requireRole('trainer'));
+
+trainerVideos.get('/special-received', asyncHandler(async (req, res) => {
+  const myCourseIds = (await Course.find(courseQueryForTrainer(req.user._id)).select('_id').lean()).map((c) => c._id);
+  const filter = { course: { $in: myCourseIds }, isSpecialUpload: true, specialStatus: { $ne: 'UPLOADING' } };
+  if (req.query.course) {
+    const cid = mustId(req.query.course);
+    await assertTrainerOwnsCourse(req.user._id, cid);
+    filter.course = cid;
+  }
+  const videos = await Video.find(filter).populate('course', 'title code').sort({ course: 1, sequence: 1, createdAt: -1 }).lean();
+  const quizzes = await Quiz.find({ video: { $in: videos.map((v) => v._id) } }).select('video status questions').lean();
+  res.json({
+    items: videos.map((v) => {
+      const q = quizzes.find((x) => String(x.video) === String(v._id));
+      return {
+        ...safeVideo(v),
+        file: { originalName: v.file?.originalName, size: v.file?.size, mime: v.file?.mime, provider: v.file?.provider },
+        quiz: q ? { _id: q._id, status: q.status, questionCount: q.questions?.length || 0 } : null,
+      };
+    }),
+  });
+}));
+
+trainerVideos.post('/:id/approve', asyncHandler(async (req, res) => {
+  const v = await ownVideo(req);
+  if (!v.isSpecialUpload) throw new ApiError(400, 'This action is only for special uploader videos');
+  const quiz = await Quiz.findOne({ video: v._id }).select('questions').lean();
+  const nextStatus = quiz && (quiz.questions?.length || 0) === config.videoQuizSize ? 'READY_TO_PUBLISH' : 'TRAINER_REVIEWED';
+  v.specialStatus = nextStatus;
+  v.rejectionReason = '';
+  v.reviewedBy = req.user._id;
+  v.reviewedAt = new Date();
+  v.specialStatusHistory = v.specialStatusHistory || [];
+  v.specialStatusHistory.push({ status: nextStatus, note: 'Approved by assigned trainer', by: req.user._id, at: new Date() });
+  await v.save();
+  if (v.uploadedBy) {
+    await notifyUsers([v.uploadedBy], {
+      title: 'Video approved by trainer',
+      body: `"${v.title}" was approved by ${req.user.name}.`,
+      type: 'video_approved',
+      link: `/special-upload/courses/${v.course}`,
+      sender: req.user._id,
+    });
+    emitToUser(String(v.uploadedBy), 'special-video:updated', { videoId: String(v._id), specialStatus: nextStatus });
+  }
+  await logActivity(req.user, 'special_video_approve', { entity: 'video', entityId: v._id, detail: v.title });
+  res.json({ video: safeVideo(v) });
+}));
+
+trainerVideos.post('/:id/reject', validate(z.object({
+  reason: z.string().trim().min(2, 'Provide a reason for rejection').max(1000),
+})), asyncHandler(async (req, res) => {
+  const v = await ownVideo(req);
+  if (!v.isSpecialUpload) throw new ApiError(400, 'This action is only for special uploader videos');
+  v.specialStatus = 'REJECTED_BY_TRAINER';
+  v.status = 'draft';
+  v.rejectionReason = req.body.reason;
+  v.reviewedBy = req.user._id;
+  v.reviewedAt = new Date();
+  v.specialStatusHistory = v.specialStatusHistory || [];
+  v.specialStatusHistory.push({ status: 'REJECTED_BY_TRAINER', note: req.body.reason, by: req.user._id, at: new Date() });
+  await v.save();
+  if (v.uploadedBy) {
+    await notifyUsers([v.uploadedBy], {
+      title: 'Video rejected by trainer',
+      body: `"${v.title}" was rejected by ${req.user.name}: ${req.body.reason}`,
+      type: 'video_rejected',
+      link: `/special-upload/courses/${v.course}`,
+      sender: req.user._id,
+    });
+    emitToUser(String(v.uploadedBy), 'special-video:updated', { videoId: String(v._id), specialStatus: 'REJECTED_BY_TRAINER' });
+  }
+  await logActivity(req.user, 'special_video_reject', { entity: 'video', entityId: v._id, detail: `${v.title}: ${req.body.reason}` });
+  res.json({ video: safeVideo(v) });
+}));
 
 trainerVideos.get('/', asyncHandler(async (req, res) => {
   const myCourseIds = (await Course.find(courseQueryForTrainer(req.user._id)).select('_id').lean()).map((c) => c._id);
@@ -373,6 +471,11 @@ adminVideos.get('/', asyncHandler(async (req, res) => {
       course: v.course,
       trainer: v.trainer || (v.uploadedByName ? { name: `${v.uploadedByName} (deleted)` } : null),
       uploadedByName: v.uploadedByName || v.trainer?.name || '',
+      isSpecialUpload: Boolean(v.isSpecialUpload),
+      specialStatus: v.specialStatus || 'DRAFT',
+      uploadError: v.uploadError || '',
+      rejectionReason: v.rejectionReason || '',
+      verifiedInR2: Boolean(v.verifiedInR2),
       durationSec: v.durationSec,
       status: v.status,
       quizStatus: v.quizStatus,
@@ -438,12 +541,17 @@ adminVideos.get('/:id/progress', asyncHandler(async (req, res) => {
 streamRouter.get('/:id/stream', authenticate, asyncHandler(async (req, res) => {
   const v = await Video.findById(mustId(req.params.id));
   if (!v) throw new ApiError(404, 'Video not found');
-  if (req.user.role === 'trainer') {
+  if (req.user.role === 'SPECIAL_UPLOAD_TRAINER') {
+    if (!v.isSpecialUpload || String(v.uploadedBy) !== String(req.user._id)) {
+      throw new ApiError(403, 'You do not have permission to stream this video');
+    }
+  } else if (req.user.role === 'trainer') {
     const isOwnSpecial =
       req.user.canUploadWithoutTeam &&
       (String(v.trainer) === String(req.user._id) || String(v.uploadedBy) === String(req.user._id));
     if (!isOwnSpecial) await assertTrainerOwnsCourse(req.user._id, v.course);
+  } else if (req.user.role === 'student') {
+    await assertStudentCanUseVideo(req.user._id, v._id); // enforced on the server, not just the UI
   }
-  if (req.user.role === 'student') await assertStudentCanUseVideo(req.user._id, v._id); // enforced on the server, not just the UI
   await sendStored(req, res, v.file);
 }));

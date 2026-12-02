@@ -330,4 +330,28 @@ router.get('/reports/:type', asyncHandler(async (req, res) => {
   res.json({ title: r.title, columns: r.columns.map(([key, label]) => ({ key, label })), rows: r.rows.slice(0, 1000), total: r.rows.length });
 }));
 
+router.get('/special-uploads', asyncHandler(async (req, res) => {
+  const filter = { isSpecialUpload: true };
+  if (req.query.course) filter.course = mustId(req.query.course, 'course');
+  if (req.query.specialStatus) filter.specialStatus = String(req.query.specialStatus);
+  const videos = await Video.find(filter)
+    .populate('course', 'title code')
+    .populate('trainer', 'name email')
+    .populate('uploadedBy', 'name email')
+    .sort({ createdAt: -1 })
+    .limit(500)
+    .lean();
+
+  const summary = {
+    total: videos.length,
+    awaitingReview: videos.filter((v) => v.specialStatus === 'AWAITING_TRAINER_REVIEW').length,
+    awaitingAssignment: videos.filter((v) => v.specialStatus === 'AWAITING_TRAINER_ASSIGNMENT').length,
+    reviewedOrQuiz: videos.filter((v) => ['TRAINER_REVIEWED', 'QUIZ_ADDED', 'READY_TO_PUBLISH'].includes(v.specialStatus)).length,
+    published: videos.filter((v) => v.specialStatus === 'PUBLISHED_TO_STUDENTS' || v.status === 'published').length,
+    failed: videos.filter((v) => ['UPLOAD_FAILED', 'PROCESSING_FAILED'].includes(v.specialStatus)).length,
+    rejected: videos.filter((v) => v.specialStatus === 'REJECTED_BY_TRAINER').length,
+  };
+  res.json({ summary, items: videos });
+}));
+
 export default router;

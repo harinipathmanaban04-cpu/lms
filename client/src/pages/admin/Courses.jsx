@@ -123,7 +123,13 @@ export default function Courses() {
   const { data, loading, error, reload } = useApi(() => api.get('/admin/courses', { q, trainer }), [q, trainer], { events: ['assignment:changed', 'video:published'] });
   const trainers = useApi(() => api.get('/admin/trainers', { status: 'active' }), []);
   if (error && !data) return <ErrorState message={error} onRetry={reload} />;
-  const del = async (c) => { if (!(await confirm({ title: `Delete ${c.title}?`, message: 'Courses that contain videos can only be archived.', confirmLabel: 'Delete' }))) return; try { await api.del(`/admin/courses/${c._id}`); toast.success('Course deleted'); reload(); } catch (e) { toast.error(e.message); } };
+  const del = async (c) => {
+    const msg = c.videoCount > 0
+      ? `This course has ${c.videoCount} video(s). Deleting it will permanently remove the course, its videos, quizzes, and student progress.`
+      : 'This will permanently delete the course and its associated records.';
+    if (!(await confirm({ title: `Delete ${c.title}?`, message: msg, confirmLabel: 'Delete', tone: 'danger' }))) return;
+    try { await api.del(`/admin/courses/${c._id}`); toast.success('Course deleted'); reload(); } catch (e) { toast.error(e.message); }
+  };
   const archive = async (c) => { try { await api.patch(`/admin/courses/${c._id}`, { status: c.status === 'active' ? 'archived' : 'active' }); toast.success(c.status === 'active' ? 'Course archived' : 'Course restored'); reload(); } catch (e) { toast.error(e.message); } };
   const assign = async (c, trainerId) => { try { await api.patch(`/admin/courses/${c._id}`, { trainerId: trainerId || null }); toast.success(trainerId ? 'Trainer assigned' : 'Trainer removed'); reload(); } catch (e) { toast.error(e.message); } };
   const tl = trainers.data?.items || [];
