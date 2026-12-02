@@ -44,7 +44,14 @@ export const config = {
     keyFile: (process.env.GOOGLE_SERVICE_ACCOUNT_KEY_PATH || process.env.GOOGLE_SERVICE_ACCOUNT_KEY_FILE || '').trim()
       || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../secrets/google-service-account.json'),
   },
-  jitsiDomain: process.env.JITSI_DOMAIN || 'meet.jit.si',
+  jitsiDomain: process.env.JITSI_DOMAIN || '8x8.vc',
+  jaas: {
+    domain: (process.env.JAAS_DOMAIN || process.env.JITSI_DOMAIN || '8x8.vc').trim(),
+    appId: (process.env.JAAS_APP_ID || '').trim(),
+    apiKeyId: (process.env.JAAS_API_KEY_ID || '').trim(),
+    privateKeyPath: (process.env.JAAS_PRIVATE_KEY_PATH || './secrets/jaas_private.pem').trim(),
+    tokenTtlSec: num(process.env.JAAS_TOKEN_TTL_SEC, 7200),
+  },
   maxVideoMB: num(process.env.MAX_VIDEO_MB, 500),
   maxFileMB: num(process.env.MAX_FILE_MB, 25),
   watchCompletionRatio: num(process.env.WATCH_COMPLETION_RATIO, 0.95),

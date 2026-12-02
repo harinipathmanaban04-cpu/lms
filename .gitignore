@@ -38,3 +38,6 @@ Thumbs.db
 
 # IDE
 .vscode/
+
+server/secrets/
+*.pem

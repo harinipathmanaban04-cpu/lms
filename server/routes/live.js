@@ -12,13 +12,20 @@ import { notifyUsers } from '../services/notify.js';
 import { logActivity } from '../services/activity.js';
 import { emitToUsers, emitToAdmins } from '../services/realtime.js';
 import { config } from '../config/env.js';
+import { jaasEnabled, jaasMeetingUrl, jaasRoomName, jaasScriptUrl, signJaasJwt } from '../services/jaas.js';
 
 const router = Router();
 router.use(authenticate);
 
 const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24);
 export const liveStatus = (c, now = new Date()) => (c.status === 'cancelled' ? 'cancelled' : now > c.endsAt ? 'completed' : now >= c.startsAt || c.status === 'live' ? 'live' : 'scheduled');
-const view = (c, extra = {}) => { const o = c.toObject ? c.toObject() : c; return { ...o, status: liveStatus(o), canJoin: o.status !== 'cancelled' && classWindowOpen(o), ...extra }; };
+const view = (c, extra = {}) => {
+  const o = c.toObject ? c.toObject() : { ...c };
+  if (jaasEnabled() && o.roomName && (!o.meetingLink || o.meetingLink.includes('meet.jit.si'))) {
+    o.meetingLink = jaasMeetingUrl(o.roomName);
+  }
+  return { ...o, status: liveStatus(o), canJoin: o.status !== 'cancelled' && classWindowOpen(o), ...extra };
+};
 
 const body = z.object({
   courseId: z.string(),
@@ -75,7 +82,7 @@ router.get('/', asyncHandler(async (req, res) => {
       return { ...c, myAttendance: a || null };
     });
   }
-  res.json({ items: out, jitsiDomain: config.jitsiDomain });
+  res.json({ items: out, jitsiDomain: config.jaas.domain });
 }));
 
 router.post('/', requireRole('trainer'), validate(body), asyncHandler(async (req, res) => {
@@ -85,7 +92,8 @@ router.post('/', requireRole('trainer'), validate(body), asyncHandler(async (req
   const endsAt = new Date(b.startsAt.getTime() + b.durationMin * 60000);
   await assertNoConflict(req.user._id, b.startsAt, endsAt);
   const roomName = `lms-${slug(course.title)}-${crypto.randomBytes(5).toString('hex')}`;
-  const c = await LiveClass.create({ course: course._id, trainer: req.user._id, title: b.title, description: b.description, startsAt: b.startsAt, endsAt, roomName, meetingLink: b.meetingLink || `https://${config.jitsiDomain}/${roomName}` });
+  const defaultLink = jaasEnabled() ? jaasMeetingUrl(roomName) : `https://${config.jaas.domain}/${roomName}`;
+  const c = await LiveClass.create({ course: course._id, trainer: req.user._id, title: b.title, description: b.description, startsAt: b.startsAt, endsAt, roomName, meetingLink: b.meetingLink || defaultLink });
   const students = await fanout(c, 'liveclass:changed', { type: 'created' });
   await notifyUsers(students, { title: 'Live class scheduled', body: `${c.title} – ${course.title} – ${c.startsAt.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}`, type: 'live_class', link: '/student/live', sender: req.user._id });
   await logActivity(req.user, 'live_schedule', { entity: 'liveClass', entityId: c._id, detail: `${c.title} (${course.title})` });
@@ -134,7 +142,41 @@ router.post('/:id/start', requireRole('trainer'), asyncHandler(async (req, res) 
   c.status = 'live';
   await c.save();
   await fanout(c, 'liveclass:changed', { type: 'started' });
-  res.json({ liveClass: view(c), jitsiDomain: config.jitsiDomain });
+  res.json({ liveClass: view(c), jitsiDomain: config.jaas.domain });
+}));
+
+router.post('/:id/token', requireRole('trainer', 'student', 'admin'), asyncHandler(async (req, res) => {
+  const c = await LiveClass.findById(mustId(req.params.id));
+  if (!c) throw new ApiError(404, 'Live class not found');
+  if (c.status === 'cancelled') throw new ApiError(409, 'This class was cancelled');
+
+  if (req.user.role === 'student') {
+    await assertStudentHasCourse(req.user._id, c.course);
+    if (!classWindowOpen(c)) {
+      throw new ApiError(403, 'This class is not open for joining right now');
+    }
+  } else if (req.user.role === 'trainer') {
+    if (String(c.trainer) !== String(req.user._id)) {
+      throw new ApiError(403, 'This class belongs to another trainer');
+    }
+    await assertTrainerOwnsCourse(req.user._id, c.course);
+  }
+
+  const isModerator = req.user.role === 'trainer' || req.user.role === 'admin';
+  const jwt = signJaasJwt({
+    user: req.user,
+    roomName: c.roomName,
+    isModerator,
+  });
+
+  res.json({
+    domain: config.jaas.domain,
+    roomName: jaasRoomName(c.roomName),
+    scriptUrl: jaasScriptUrl(),
+    jwt,
+    role: isModerator ? 'moderator' : 'participant',
+    meetingUrl: jaasMeetingUrl(c.roomName),
+  });
 }));
 
 router.get('/:id/attendance', requireRole('trainer', 'admin'), asyncHandler(async (req, res) => {
@@ -154,7 +196,41 @@ router.get('/:id', asyncHandler(async (req, res) => {
     if (String(c.trainer._id) !== String(req.user._id)) throw new ApiError(403, 'Forbidden');
     await assertTrainerOwnsCourse(req.user._id, c.course._id);
   }
-  res.json({ liveClass: view(c), jitsiDomain: config.jitsiDomain });
+  res.json({ liveClass: view(c), jitsiDomain: config.jaas.domain });
+}));
+
+router.post('/:id/token', requireRole('trainer', 'student', 'admin'), asyncHandler(async (req, res) => {
+  const c = await LiveClass.findById(mustId(req.params.id));
+  if (!c) throw new ApiError(404, 'Live class not found');
+  if (c.status === 'cancelled') throw new ApiError(409, 'This class was cancelled');
+
+  if (req.user.role === 'student') {
+    await assertStudentHasCourse(req.user._id, c.course);
+    if (!classWindowOpen(c)) {
+      throw new ApiError(403, 'This class is not open for joining right now');
+    }
+  } else if (req.user.role === 'trainer') {
+    if (String(c.trainer) !== String(req.user._id)) {
+      throw new ApiError(403, 'This class belongs to another trainer');
+    }
+    await assertTrainerOwnsCourse(req.user._id, c.course);
+  }
+
+  const isModerator = req.user.role === 'trainer' || req.user.role === 'admin';
+  const jwt = signJaasJwt({
+    user: req.user,
+    roomName: c.roomName,
+    isModerator,
+  });
+
+  res.json({
+    domain: config.jaas.domain,
+    roomName: jaasRoomName(c.roomName),
+    scriptUrl: jaasScriptUrl(),
+    jwt,
+    role: isModerator ? 'moderator' : 'participant',
+    meetingUrl: jaasMeetingUrl(c.roomName),
+  });
 }));
 
 export default router;

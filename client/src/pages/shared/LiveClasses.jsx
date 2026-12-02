@@ -9,15 +9,16 @@ import { useToast } from '../../context/ToastContext.jsx';
 import { PageHeader, Modal, Field, Select, StatusBadge, Badge, EmptyState, PageLoader, ErrorState, Tabs, Avatar, DataTable, useConfirm, useAction, Spinner, cx } from '../../components/ui.jsx';
 import { fmtDate, fmtTime, toLocalInput, humanSeconds } from '../../utils/format.js';
 
-/* ---------------------------------------------------------------- real Jitsi Meet embed */
-function loadJitsi(domain) {
-  if (window.JitsiMeetExternalAPI && window.__jitsiDomain === domain) return Promise.resolve();
+/* ---------------------------------------------------------------- JaaS (8x8.vc) Meet embed */
+function loadJitsi(scriptUrl, domain) {
+  const src = scriptUrl || `https://${domain}/external_api.js`;
+  if (window.JitsiMeetExternalAPI && window.__jitsiScriptUrl === src) return Promise.resolve();
   return new Promise((resolve, reject) => {
     const s = document.createElement('script');
-    s.src = `https://${domain}/external_api.js`;
+    s.src = src;
     s.async = true;
-    s.onload = () => { window.__jitsiDomain = domain; resolve(); };
-    s.onerror = () => reject(new Error(`Could not load the meeting service (${domain}). Use “Open in new tab” instead.`));
+    s.onload = () => { window.__jitsiScriptUrl = src; resolve(); };
+    s.onerror = () => reject(new Error(`Could not load the JaaS meeting service (${domain}). Use “New tab” instead.`));
     document.body.appendChild(s);
   });
 }
@@ -27,6 +28,8 @@ export function JitsiRoom({ cls, domain, student, onClose }) {
   const toast = useToast();
   const box = useRef(null);
   const [state, setState] = useState('loading');
+  const [errorMsg, setErrorMsg] = useState('');
+  const [tabUrl, setTabUrl] = useState(cls.meetingLink || '');
   const joined = useRef(false);
 
   const markJoin = async () => {
@@ -87,12 +90,20 @@ export function JitsiRoom({ cls, domain, student, onClose }) {
   useEffect(() => {
     let api_; let dead = false;
     (async () => {
-      if (!(await markJoin())) { onClose(); return; }
       try {
-        await loadJitsi(domain);
+        const tok = await api.post(`/live/${cls._id}/token`);
         if (dead) return;
-        api_ = new window.JitsiMeetExternalAPI(domain, {
-          roomName: cls.roomName,
+        const activeDomain = tok.domain || domain || '8x8.vc';
+        const activeRoom = tok.roomName || cls.roomName;
+        const activeTabUrl = tok.meetingUrl ? `${tok.meetingUrl}?jwt=${encodeURIComponent(tok.jwt)}` : cls.meetingLink;
+        setTabUrl(activeTabUrl);
+
+        if (!(await markJoin())) { onClose(); return; }
+        await loadJitsi(tok.scriptUrl, activeDomain);
+        if (dead) return;
+        api_ = new window.JitsiMeetExternalAPI(activeDomain, {
+          roomName: activeRoom,
+          jwt: tok.jwt,
           parentNode: box.current,
           width: '100%',
           height: '100%',
@@ -103,16 +114,27 @@ export function JitsiRoom({ cls, domain, student, onClose }) {
             subject: cls.title,
             enableWelcomePage: false,
             enableClosePage: false,
+            startWithAudioMuted: false,
+            startWithVideoMuted: false,
           },
           interfaceConfigOverwrite: {
             SHOW_JITSI_WATERMARK: false,
           },
         });
+        const iframe = box.current?.querySelector('iframe');
+        if (iframe) {
+          iframe.setAttribute('allow', 'camera; microphone; display-capture; autoplay; clipboard-write; encrypted-media; fullscreen');
+        }
         api_.addListener('videoConferenceJoined', () => setState('live'));
         api_.addListener('videoConferenceLeft', () => { markLeave(); onClose(); });
         api_.addListener('readyToClose', () => { markLeave(); onClose(); });
         setState('live');
-      } catch (e) { setState('error'); toast.error(e.message); }
+      } catch (e) {
+        if (dead) return;
+        setState('error');
+        setErrorMsg(e.message || 'Unable to connect to the JaaS live classroom.');
+        toast.error(e.message || 'Unable to join live class');
+      }
     })();
     // after a dropped connection, the socket reconnects and we re-announce presence (server de-duplicates sessions)
     const s = getSocket();
@@ -129,12 +151,12 @@ export function JitsiRoom({ cls, domain, student, onClose }) {
         <span className="text-xs text-white/50 hidden sm:block truncate max-w-[200px]">{cls.course?.title}</span>
         {student && <Badge tone="green" className="ml-2 shrink-0">Attendance recording</Badge>}
         {!student && (
-          <span className="hidden md:inline-flex text-[11px] text-amber-300 bg-amber-500/15 px-2.5 py-1 rounded-lg border border-amber-500/20">
-            Host: click “I am the host” in the meeting to log in as moderator
-          </span>
+          <Badge tone="teal" className="ml-2 shrink-0 hidden sm:inline-flex">
+            Moderator (JaaS)
+          </Badge>
         )}
         <div className="ml-auto flex items-center gap-2 shrink-0">
-          <a className="btn-ghost btn-sm !bg-white/10 !text-white !border-white/20 hover:!bg-white/20" href={cls.meetingLink} target="_blank" rel="noreferrer" title="Open meeting in a new tab">
+          <a className="btn-ghost btn-sm !bg-white/10 !text-white !border-white/20 hover:!bg-white/20" href={tabUrl} target="_blank" rel="noreferrer" title="Open meeting in a new tab">
             <ExternalLink className="h-3.5 w-3.5" />New tab
           </a>
           <button className="btn-accent btn-sm" onClick={() => { markLeave(); onClose(); }}>
@@ -143,14 +165,24 @@ export function JitsiRoom({ cls, domain, student, onClose }) {
         </div>
       </header>
       <div className="flex-1 w-full h-[calc(100vh-3.5rem)] min-h-0 relative bg-black overflow-hidden [&>iframe]:w-full [&>iframe]:h-full [&>iframe]:border-0 [&>iframe]:block" ref={box}>
-        {state === 'loading' && <div className="absolute inset-0 grid place-items-center text-white/70 gap-2"><Spinner className="h-8 w-8 !text-white" /></div>}
+        {state === 'loading' && (
+          <div className="absolute inset-0 grid place-items-center text-white/80 gap-2">
+            <div className="flex flex-col items-center gap-2">
+              <Spinner className="h-8 w-8 !text-white" />
+              <p className="text-xs font-medium text-white/70">Connecting to JaaS live classroom…</p>
+            </div>
+          </div>
+        )}
         {state === 'error' && (
           <div className="absolute inset-0 grid place-items-center text-center text-white/80 p-6">
             <div>
               <p className="font-semibold text-lg">The embedded meeting could not be loaded.</p>
-              <a className="btn-primary mt-4" href={cls.meetingLink} target="_blank" rel="noreferrer">
-                Open the meeting in a new tab
-              </a>
+              {errorMsg && <p className="text-xs text-rose-300 mt-1.5 max-w-md mx-auto">{errorMsg}</p>}
+              {tabUrl && (
+                <a className="btn-primary mt-4" href={tabUrl} target="_blank" rel="noreferrer">
+                  Open the meeting in a new tab
+                </a>
+              )}
               <p className="text-xs mt-3 text-white/50">Your attendance stays recorded while this page is open.</p>
             </div>
           </div>
@@ -199,7 +231,7 @@ function ClassForm({ initial, courses, onClose, onSaved, isAdmin }) {
         <Field label="Class title" className="sm:col-span-2"><input className="input" value={f.title} onChange={set('title')} placeholder="e.g. Inverter troubleshooting lab" /></Field>
         <Field label="Date & time"><input type="datetime-local" className="input" value={f.startsAt} onChange={set('startsAt')} /></Field>
         <Field label="Duration (minutes)"><input type="number" min="10" max="480" className="input" value={f.durationMin} onChange={set('durationMin')} /></Field>
-        <Field label="Meeting link" className="sm:col-span-2" hint="Leave blank to create a Jitsi Meet room automatically."><input className="input" value={f.meetingLink} onChange={set('meetingLink')} placeholder="https://meet.jit.si/your-room (optional)" /></Field>
+        <Field label="Meeting link" className="sm:col-span-2" hint="Leave blank to create a secure JaaS (8x8.vc) room automatically."><input className="input" value={f.meetingLink} onChange={set('meetingLink')} placeholder="https://8x8.vc/... (optional)" /></Field>
         <Field label="Description" className="sm:col-span-2"><textarea className="input min-h-[80px]" value={f.description} onChange={set('description')} placeholder="Agenda, prerequisites…" /></Field>
       </div>
     </Modal>
@@ -240,7 +272,7 @@ export default function LiveClasses({ role }) {
           role === 'admin'
             ? 'Every live class scheduled by trainers appears here automatically.'
             : role === 'trainer'
-            ? 'Schedule real Jitsi Meet classes, track attendance live.'
+            ? 'Schedule live JaaS (8x8.vc) classes and track attendance live.'
             : 'Join your trainer’s classes. Attendance is recorded automatically.'
         }
         actions={
@@ -388,7 +420,7 @@ export default function LiveClasses({ role }) {
                     <div className="flex items-center justify-between">
                       <span className="text-[#526B78]">Platform:</span>
                       <b className="text-[#142C3A] font-semibold truncate max-w-[130px]">
-                        {c.meetingLink && !c.meetingLink.includes('meet.jit.si') ? 'External Link' : 'Jitsi Meet'}
+                        {c.meetingLink && !c.meetingLink.includes('8x8.vc') && !c.meetingLink.includes('meet.jit.si') ? 'External Link' : 'JaaS (8x8.vc)'}
                       </b>
                     </div>
                   </div>
