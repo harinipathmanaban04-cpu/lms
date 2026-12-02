@@ -6,7 +6,7 @@ import { Video, VideoProgress, Quiz, QuizAttempt, StudyMaterial, Certificate, As
 import { LiveClass, Notification } from '../models/Comms.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
 import { asyncHandler, validate, ApiError, mustId, round } from '../utils/http.js';
-import { courseIdsOfStudent, assertStudentHasCourse, trainerOfStudent } from '../services/access.js';
+import { courseIdsOfStudent, assertStudentHasCourse, trainerOfStudent, studentLiveClassFilter } from '../services/access.js';
 import { studentCourseState, assertStudentCanUseVideo, recordHeartbeat, startAttempt, submitAttempt, attemptResult } from '../services/learning.js';
 import { studentMetrics } from '../services/metrics.js';
 import { isOnline } from '../sockets/index.js';
@@ -29,7 +29,7 @@ router.get('/dashboard', asyncHandler(async (req, res) => {
   const trainer = t ? await User.findById(t.trainerId).select('name email phone avatar') : null;
   const cIds = courses.map((c) => c._id);
   const [upcoming, notifications, materials, weekly, certs] = await Promise.all([
-    LiveClass.find({ course: { $in: cIds }, status: { $in: ['scheduled', 'live'] }, endsAt: { $gte: new Date() } }).populate('course', 'title').populate('trainer', 'name').sort({ startsAt: 1 }).limit(4).lean(),
+    LiveClass.find({ course: { $in: cIds }, ...studentLiveClassFilter(sid), status: { $in: ['scheduled', 'live'] }, endsAt: { $gte: new Date() } }).populate('course', 'title').populate('trainer', 'name').sort({ startsAt: 1 }).limit(4).lean(),
     Notification.find({ recipient: sid }).sort({ createdAt: -1 }).limit(5).lean(),
     StudyMaterial.find({ course: { $in: cIds } }).populate('course', 'title').sort({ createdAt: -1 }).limit(4).select('title type course createdAt').lean(),
     QuizAttempt.find({ student: sid, kind: 'weekly', status: 'submitted' }).populate('quiz', 'title week').sort({ submittedAt: -1 }).limit(6).lean(),

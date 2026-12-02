@@ -57,6 +57,64 @@ export async function assertStudentHasCourse(studentId, courseId) {
   const ids = await courseIdsOfStudent(studentId);
   if (!ids.includes(String(courseId))) throw new ApiError(403, 'This course is not assigned to you');
 }
+
+/** Checks whether a student is in `liveClass.selectedStudents` (or legacy class without `selectedStudents`). */
+export function isStudentSelectedForClass(liveClass, studentId) {
+  if (!liveClass) return false;
+  if (Array.isArray(liveClass.selectedStudents)) {
+    return liveClass.selectedStudents.some((id) => String(id?._id || id) === String(studentId));
+  }
+  return true;
+}
+
+/** MongoDB query filter restricting LiveClass results to classes where the student is selected (or legacy classes without `selectedStudents`). */
+export function studentLiveClassFilter(studentId) {
+  return { $or: [{ selectedStudents: studentId }, { selectedStudents: { $exists: false } }] };
+}
+
+/** Verifies both course enrollment and private live class selection for a student. */
+export async function assertStudentCanAccessLiveClass(studentId, liveClass) {
+  if (!liveClass) throw new ApiError(404, 'Live class not found');
+  await assertStudentHasCourse(studentId, liveClass.course?._id || liveClass.course);
+  if (!isStudentSelectedForClass(liveClass, studentId)) {
+    throw new ApiError(403, 'You are not selected for this private live class');
+  }
+}
+
+/** Returns the effective target student IDs for a live class (selectedStudents if set, else course students for legacy classes). */
+export async function effectiveClassStudentIds(liveClass) {
+  if (Array.isArray(liveClass?.selectedStudents)) {
+    return [...new Set(liveClass.selectedStudents.map((id) => String(id?._id || id)).filter(Boolean))];
+  }
+  return studentIdsOfCourse(liveClass.course?._id || liveClass.course);
+}
+
+/** Returns active students assigned to a trainer for a specific course (with team info). */
+export async function trainerStudentsForCourse(trainerId, courseId) {
+  await assertTrainerOwnsCourse(trainerId, courseId);
+  const teams = await Team.find({ trainer: trainerId })
+    .populate('students', 'name email avatar role status')
+    .select('name students')
+    .lean();
+  const byId = new Map();
+  for (const team of teams) {
+    for (const s of (team.students || [])) {
+      if (!s || s.role !== 'student' || s.status !== 'active') continue;
+      const id = String(s._id);
+      if (id === String(trainerId)) continue;
+      if (!byId.has(id)) {
+        byId.set(id, {
+          _id: s._id,
+          name: s.name,
+          email: s.email,
+          avatar: s.avatar || '',
+          teamName: team.name || '',
+        });
+      }
+    }
+  }
+  return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
 export async function assertTrainerHasStudent(trainerId, studentId) {
   const ids = await studentIdsOfTrainer(trainerId);
   if (!ids.includes(String(studentId))) throw new ApiError(403, 'This student is not assigned to you');

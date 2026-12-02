@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import { LiveClass, Attendance } from '../models/Comms.js';
 import { User } from '../models/User.js';
-import { assertStudentHasCourse, studentIdsOfCourse } from './access.js';
+import { assertStudentCanAccessLiveClass, effectiveClassStudentIds } from './access.js';
 import { emitToUsers, emitToAdmins } from './realtime.js';
 import { logActivity } from './activity.js';
 import { ApiError } from '../utils/http.js';
@@ -134,7 +134,7 @@ async function broadcast(lc, att, student, kind) {
 export async function joinClass(student, liveClassId, joinedAt = new Date()) {
   const lc = await LiveClass.findById(liveClassId);
   if (!lc) throw new ApiError(404, 'Live class not found');
-  await assertStudentHasCourse(student._id, lc.course);
+  await assertStudentCanAccessLiveClass(student._id, lc);
   if (lc.status === 'cancelled') throw new ApiError(409, 'This class was cancelled');
   if (!classWindowOpen(lc, joinedAt)) throw new ApiError(403, 'This class is not open for joining right now');
 
@@ -239,8 +239,8 @@ export async function heartbeatClass(student, liveClassId, at = new Date()) {
   if (!att) {
     return joinClass(student, liveClassId, at);
   }
-  // AUDIT FIX: Verify course access and prevent setting inClass=true after class has ended
-  await assertStudentHasCourse(student._id, lc.course);
+  // AUDIT FIX: Verify course & private class access and prevent setting inClass=true after class has ended
+  await assertStudentCanAccessLiveClass(student._id, lc);
   if (lc.endsAt && at > lc.endsAt) {
     recompute(att, lc, at, true);
     if (att.isModified()) await att.save();
@@ -273,14 +273,14 @@ export async function heartbeatClass(student, liveClassId, at = new Date()) {
   return { ok: true, status: att.status, totalSeconds: att.totalSeconds, inClass: true };
 }
 
-/** Attendance table for one class: every assigned student, joined or not. */
+/** Attendance table for one class: only selected students (or course students for legacy classes), joined or not. */
 export async function attendanceView(liveClassId) {
   const lc = await LiveClass.findById(liveClassId);
   if (!lc) throw new ApiError(404, 'Live class not found');
-  const studentIds = await studentIdsOfCourse(lc.course);
+  const studentIds = await effectiveClassStudentIds(lc);
   const [students, records] = await Promise.all([
     User.find({ _id: { $in: studentIds } }).select('name email avatar'),
-    Attendance.find({ liveClass: lc._id }),
+    Attendance.find({ liveClass: lc._id, student: { $in: studentIds } }),
   ]);
   const byStudent = new Map(records.map((r) => [String(r.student), r]));
   const now = new Date();
@@ -288,7 +288,7 @@ export async function attendanceView(liveClassId) {
   return Promise.all(
     students.map(async (s) => {
       const r = byStudent.get(String(s._id));
-      if (!r) return { student: s, status: 'absent', joinedAt: null, leftAt: null, totalSeconds: 0, inClass: false };
+      if (!r) return { student: s, status: 'absent', joinedAt: null, leftAt: null, totalSeconds: 0, inClass: false, rejoins: 0 };
 
       recompute(r, lc, now, true);
       if (r.isModified()) {
@@ -304,6 +304,7 @@ export async function attendanceView(liveClassId) {
         leftAt: r.inClass ? null : (last?.leftAt || null),
         totalSeconds: r.totalSeconds,
         inClass: Boolean(r.inClass),
+        rejoins: Math.max(0, (r.sessions?.length || 0) - 1),
       };
     })
   );

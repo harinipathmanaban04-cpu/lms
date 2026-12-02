@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Plus, Pencil, XCircle, Users, Video, ExternalLink, Clock, CalendarDays, PlayCircle, LogOut, CheckCircle2 } from 'lucide-react';
+import { Plus, Pencil, XCircle, Users, Video, ExternalLink, Clock, CalendarDays, PlayCircle, LogOut, CheckCircle2, Search, CheckSquare, Square, Sliders, Repeat, UserCheck } from 'lucide-react';
 import { api, session } from '../../services/api.js';
 import { emitAck, getSocket } from '../../socket/socket.js';
 import { useApi, useSocketEvent } from '../../hooks/useApi.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
-import { PageHeader, Modal, Field, Select, StatusBadge, Badge, EmptyState, PageLoader, ErrorState, Tabs, Avatar, DataTable, useConfirm, useAction, Spinner, cx } from '../../components/ui.jsx';
-import { fmtDate, fmtTime, toLocalInput, humanSeconds } from '../../utils/format.js';
+import { PageHeader, Modal, Field, Select, StatusBadge, Badge, EmptyState, PageLoader, ErrorState, Tabs, Avatar, AvatarStack, DataTable, useConfirm, useAction, Spinner, cx } from '../../components/ui.jsx';
+import { fmtDate, fmtTime, humanSeconds } from '../../utils/format.js';
 
 /* ---------------------------------------------------------------- JaaS (8x8.vc) Meet embed */
 function loadJitsi(scriptUrl, domain) {
@@ -109,13 +109,13 @@ export function JitsiRoom({ cls, domain, student, onClose }) {
           height: '100%',
           userInfo: { displayName: user.name, email: user.email },
           configOverwrite: {
-            prejoinPageEnabled: false,
+            prejoinPageEnabled: Boolean(cls.meetingSettings?.prejoinPageEnabled),
             disableDeepLinking: true,
             subject: cls.title,
             enableWelcomePage: false,
             enableClosePage: false,
-            startWithAudioMuted: false,
-            startWithVideoMuted: false,
+            startWithAudioMuted: Boolean(cls.meetingSettings?.startWithAudioMuted),
+            startWithVideoMuted: Boolean(cls.meetingSettings?.startWithVideoMuted),
           },
           interfaceConfigOverwrite: {
             SHOW_JITSI_WATERMARK: false,
@@ -211,28 +211,418 @@ function AttendanceModal({ cls, onClose }) {
   );
 }
 
+/* ---------------------------------------------------------------- selected students modal (Admin / Trainer) */
+function SelectedStudentsModal({ cls, onClose }) {
+  const list = Array.isArray(cls.selectedStudents) ? cls.selectedStudents : [];
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      size="md"
+      title="Selected students"
+      subtitle={`${cls.title} · ${cls.course?.title || ''} · Trainer: ${cls.trainer?.name || 'Trainer'}`}
+      footer={<button className="btn-primary" onClick={onClose}>Close</button>}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-4 pb-3 border-b border-[#DCEBEA]">
+        <div className="flex items-center gap-2">
+          <Badge tone="teal">{Array.isArray(cls.selectedStudents) ? `${list.length} selected` : 'All enrolled (legacy)'}</Badge>
+          <StatusBadge status={cls.status} />
+        </div>
+        <span className="text-xs text-[#647681]">
+          {fmtDate(cls.startsAt)} · {fmtTime(cls.startsAt)} – {fmtTime(cls.endsAt)}
+        </span>
+      </div>
+      {!Array.isArray(cls.selectedStudents) ? (
+        <EmptyState compact title="Legacy open class" text="This class was scheduled before student selection and is visible to all enrolled students in the course." />
+      ) : list.length === 0 ? (
+        <EmptyState compact title="No students selected" text="No students are currently assigned to this live class." />
+      ) : (
+        <div className="max-h-72 overflow-y-auto space-y-2 pr-1">
+          {list.map((s) => (
+            <div key={s._id || s} className="flex items-center gap-3 p-2.5 rounded-xl border border-[#DCEBEA] bg-[#F8FCFC]">
+              <Avatar user={s} size={34} />
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-semibold text-[#142C3A] truncate">{s.name || 'Student'}</p>
+                {s.email && <p className="text-xs text-[#647681] truncate">{s.email}</p>}
+              </div>
+              <Badge tone="blue">Assigned</Badge>
+            </div>
+          ))}
+        </div>
+      )}
+    </Modal>
+  );
+}
+
 /* ---------------------------------------------------------------- schedule / edit form */
+function toDatePart(val) {
+  const d = new Date(val);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+function toTimePart(val) {
+  const d = new Date(val);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 function ClassForm({ initial, courses, onClose, onSaved, isAdmin }) {
   const toast = useToast();
   const [busy, run] = useAction(toast);
-  const [f, setF] = useState({ courseId: initial?.course?._id || courses[0]?._id || '', title: initial?.title || '', description: initial?.description || '', startsAt: initial ? toLocalInput(initial.startsAt) : toLocalInput(Date.now() + 3600000), durationMin: initial ? Math.round((new Date(initial.endsAt) - new Date(initial.startsAt)) / 60000) : 60, meetingLink: initial?.meetingLink || '' });
+  const defaultStart = initial ? new Date(initial.startsAt) : new Date(Date.now() + 3600000);
+  const defaultEnd = initial ? new Date(initial.endsAt) : new Date(defaultStart.getTime() + 60 * 60000);
+
+  const [f, setF] = useState({
+    courseId: initial?.course?._id || courses[0]?._id || '',
+    title: initial?.title || '',
+    description: initial?.description || '',
+    date: toDatePart(defaultStart),
+    startTime: toTimePart(defaultStart),
+    endTime: toTimePart(defaultEnd),
+    meetingLink: initial?.meetingLink || '',
+    startWithAudioMuted: Boolean(initial?.meetingSettings?.startWithAudioMuted),
+    startWithVideoMuted: Boolean(initial?.meetingSettings?.startWithVideoMuted),
+    prejoinPageEnabled: Boolean(initial?.meetingSettings?.prejoinPageEnabled),
+    recurrenceEnabled: Boolean(initial?.recurrence?.enabled),
+    recurrenceFreq: initial?.recurrence?.frequency && initial.recurrence.frequency !== 'none' ? initial.recurrence.frequency : 'weekly',
+    recurrenceCount: initial?.recurrence?.count || 4,
+    editScope: 'single',
+  });
+
+  const [students, setStudents] = useState([]);
+  const [studentsLoading, setStudentsLoading] = useState(false);
+  const [studentsError, setStudentsError] = useState('');
+  const [search, setSearch] = useState('');
+  const [selectedIds, setSelectedIds] = useState(() =>
+    Array.isArray(initial?.selectedStudents) ? initial.selectedStudents.map((s) => String(s._id || s)) : []
+  );
+
+  useEffect(() => {
+    if (isAdmin) {
+      if (Array.isArray(initial?.selectedStudents)) {
+        setStudents(initial.selectedStudents);
+      }
+      return;
+    }
+    if (!f.courseId) {
+      setStudents([]);
+      setSelectedIds([]);
+      return;
+    }
+    let cancelled = false;
+    setStudentsLoading(true);
+    setStudentsError('');
+    api.get('/live/trainer-students', { courseId: f.courseId })
+      .then((res) => {
+        if (cancelled) return;
+        const list = res?.items || [];
+        setStudents(list);
+        const validSet = new Set(list.map((s) => String(s._id)));
+        setSelectedIds((prev) => prev.filter((id) => validSet.has(String(id))));
+      })
+      .catch((e) => {
+        if (cancelled) return;
+        setStudents([]);
+        setSelectedIds([]);
+        setStudentsError(e.message || 'Could not load assigned students');
+      })
+      .finally(() => {
+        if (!cancelled) setStudentsLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [f.courseId, isAdmin]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const set = (k) => (e) => setF((s) => ({ ...s, [k]: e.target.value }));
+  const setCheck = (k) => (e) => setF((s) => ({ ...s, [k]: e.target.checked }));
+
+  const filteredStudents = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return students;
+    return students.filter((s) =>
+      (s.name || '').toLowerCase().includes(q) ||
+      (s.email || '').toLowerCase().includes(q) ||
+      (s.teamName || '').toLowerCase().includes(q)
+    );
+  }, [students, search]);
+
+  const selectedSet = useMemo(() => new Set(selectedIds.map(String)), [selectedIds]);
+  const toggleStudent = (id) => {
+    const sid = String(id);
+    setSelectedIds((prev) => (prev.includes(sid) ? prev.filter((x) => x !== sid) : [...prev, sid]));
+  };
+  const selectAll = () => setSelectedIds(students.map((s) => String(s._id)));
+  const deselectAll = () => setSelectedIds([]);
+
+  const parsedTiming = useMemo(() => {
+    if (!f.date || !f.startTime || !f.endTime) return { valid: false, durationMin: 0, error: 'Choose date, start time, and end time.' };
+    const start = new Date(`${f.date}T${f.startTime}`);
+    let end = new Date(`${f.date}T${f.endTime}`);
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+      return { valid: false, durationMin: 0, error: 'Enter a valid date and time.' };
+    }
+    const durationMin = Math.round((end.getTime() - start.getTime()) / 60000);
+    if (durationMin < 10) return { valid: false, durationMin, error: 'End time must be at least 10 minutes after start time.' };
+    if (durationMin > 480) return { valid: false, durationMin, error: 'Class duration cannot exceed 8 hours (480 minutes).' };
+    return { valid: true, start, end, durationMin, error: '' };
+  }, [f.date, f.startTime, f.endTime]);
+
+  const validationError = useMemo(() => {
+    if (!f.courseId) return 'Select a course.';
+    if (f.title.trim().length < 2) return 'Enter a class title (at least 2 characters).';
+    if (!parsedTiming.valid) return parsedTiming.error;
+    if (!isAdmin && selectedIds.length === 0) return 'Select at least one student for this live class.';
+    return '';
+  }, [f.courseId, f.title, parsedTiming, isAdmin, selectedIds.length]);
+
   const save = async () => {
-    if (f.title.trim().length < 2) return toast.error('Enter a class title');
-    if (!f.courseId) return toast.error('Select a course');
-    const body = { title: f.title.trim(), description: f.description, startsAt: new Date(f.startsAt).toISOString(), durationMin: Number(f.durationMin), ...(f.meetingLink && { meetingLink: f.meetingLink }) };
-    const r = await run(() => (initial ? api.patch(`/live/${initial._id}`, body) : api.post('/live', { ...body, courseId: f.courseId })), initial ? 'Class updated' : 'Live class scheduled');
+    if (validationError) return toast.error(validationError);
+    const body = {
+      title: f.title.trim(),
+      description: f.description,
+      startsAt: parsedTiming.start.toISOString(),
+      durationMin: parsedTiming.durationMin,
+      ...(f.meetingLink.trim() && { meetingLink: f.meetingLink.trim() }),
+      ...(!isAdmin && { selectedStudents: selectedIds }),
+      meetingSettings: {
+        startWithAudioMuted: f.startWithAudioMuted,
+        startWithVideoMuted: f.startWithVideoMuted,
+        prejoinPageEnabled: f.prejoinPageEnabled,
+      },
+      ...(!initial && f.recurrenceEnabled && {
+        recurrence: {
+          enabled: true,
+          frequency: f.recurrenceFreq,
+          count: Number(f.recurrenceCount) || 2,
+        },
+      }),
+      ...(initial && initial.recurrence?.seriesId && { editScope: f.editScope }),
+    };
+    const r = await run(
+      () => (initial ? api.patch(`/live/${initial._id}`, body) : api.post('/live', { ...body, courseId: f.courseId })),
+      initial ? 'Class updated' : 'Live class scheduled'
+    );
     if (r) { onSaved(); onClose(); }
   };
+
   return (
-    <Modal open onClose={onClose} title={initial ? 'Edit live class' : 'Schedule live class'} subtitle="Assigned students are notified automatically and the class appears in every timetable." footer={<><button className="btn-ghost" onClick={onClose}>Cancel</button><button className="btn-primary" disabled={busy} onClick={save}>{initial ? 'Save changes' : 'Schedule class'}</button></>}>
-      <div className="grid sm:grid-cols-2 gap-4">
-        <Field label="Course" className="sm:col-span-2"><Select value={f.courseId} onChange={set('courseId')} disabled={Boolean(initial)}>{(initial ? [initial.course] : courses).map((c) => <option key={c._id} value={c._id}>{c.title}</option>)}</Select></Field>
-        <Field label="Class title" className="sm:col-span-2"><input className="input" value={f.title} onChange={set('title')} placeholder="e.g. Inverter troubleshooting lab" /></Field>
-        <Field label="Date & time"><input type="datetime-local" className="input" value={f.startsAt} onChange={set('startsAt')} /></Field>
-        <Field label="Duration (minutes)"><input type="number" min="10" max="480" className="input" value={f.durationMin} onChange={set('durationMin')} /></Field>
-        <Field label="Meeting link" className="sm:col-span-2" hint="Leave blank to create a secure JaaS (8x8.vc) room automatically."><input className="input" value={f.meetingLink} onChange={set('meetingLink')} placeholder="https://8x8.vc/... (optional)" /></Field>
-        <Field label="Description" className="sm:col-span-2"><textarea className="input min-h-[80px]" value={f.description} onChange={set('description')} placeholder="Agenda, prerequisites…" /></Field>
+    <Modal
+      open
+      onClose={onClose}
+      size="lg"
+      title={initial ? 'Edit live class' : 'Schedule new live class'}
+      subtitle="Only selected students will see this class, receive notifications, and be able to join."
+      footer={
+        <div className="flex flex-wrap items-center justify-between gap-3 w-full">
+          <span className="text-xs text-[#647681]">
+            {validationError ? (
+              <span className="text-rose-600 font-medium">{validationError}</span>
+            ) : (
+              <span className="text-emerald-700 font-medium">
+                Ready to schedule · {selectedIds.length} student{selectedIds.length === 1 ? '' : 's'} selected · {parsedTiming.durationMin} min
+              </span>
+            )}
+          </span>
+          <div className="flex items-center gap-2 ml-auto">
+            <button type="button" className="btn-ghost" onClick={onClose}>Cancel</button>
+            <button type="button" className="btn-primary" disabled={busy || Boolean(validationError)} onClick={save}>
+              {initial ? 'Save changes' : 'Schedule class'}
+            </button>
+          </div>
+        </div>
+      }
+    >
+      <div className="space-y-5">
+        {/* Class Details Grid */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <Field label="Class title" className="sm:col-span-1">
+            <input className="input" value={f.title} onChange={set('title')} placeholder="e.g. Inverter troubleshooting lab" />
+          </Field>
+          <Field label="Course" className="sm:col-span-1">
+            <Select value={f.courseId} onChange={set('courseId')} disabled={Boolean(initial)}>
+              {(initial ? [initial.course] : courses).map((c) => (
+                <option key={c._id} value={c._id}>{c.title}</option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="Description" className="sm:col-span-2">
+            <textarea className="input min-h-[72px]" value={f.description} onChange={set('description')} placeholder="Agenda, prerequisites, or topics covered…" />
+          </Field>
+          <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <Field label="Date">
+              <input type="date" className="input" value={f.date} onChange={set('date')} />
+            </Field>
+            <Field label="Start time">
+              <input type="time" className="input" value={f.startTime} onChange={set('startTime')} />
+            </Field>
+            <Field label={`End time ${parsedTiming.valid ? `(${parsedTiming.durationMin} min)` : ''}`}>
+              <input type="time" className="input" value={f.endTime} onChange={set('endTime')} />
+            </Field>
+          </div>
+        </div>
+
+        {/* Dedicated Student Selection Section */}
+        {!isAdmin && (
+          <section className="rounded-2xl border border-[#C7E6E5] bg-[#F7FCFC] p-4 shadow-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <div>
+                <h3 className="text-sm font-bold text-[#142C3A] flex items-center gap-2">
+                  <UserCheck className="h-4 w-4 text-[#078F91]" />
+                  Select Students for This Live Class
+                </h3>
+                <p className="text-xs text-[#647681] mt-0.5">
+                  Assigned Students ({students.length}) · <b className="text-[#078F91]">Selected: {selectedIds.length} of {students.length}</b>
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={selectAll}
+                  disabled={!students.length || selectedIds.length === students.length}
+                  className="btn-ghost btn-sm !text-xs !py-1 !px-2.5 disabled:opacity-40"
+                >
+                  <CheckSquare className="h-3.5 w-3.5 text-[#078F91]" /> Select All
+                </button>
+                <button
+                  type="button"
+                  onClick={deselectAll}
+                  disabled={selectedIds.length === 0}
+                  className="btn-ghost btn-sm !text-xs !py-1 !px-2.5 disabled:opacity-40"
+                >
+                  <Square className="h-3.5 w-3.5 text-[#647681]" /> Deselect All
+                </button>
+                {selectedIds.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={deselectAll}
+                    className="btn-ghost btn-sm !text-xs !py-1 !px-2 text-rose-600 hover:!bg-rose-50"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="relative mb-3">
+              <Search className="h-4 w-4 text-[#647681] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                className="input !pl-9 !bg-white"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search students by name, email, or team…"
+              />
+            </div>
+
+            {studentsLoading ? (
+              <div className="py-6 text-center text-xs text-[#647681] flex items-center justify-center gap-2">
+                <Spinner className="h-4 w-4" /> Loading assigned students…
+              </div>
+            ) : studentsError ? (
+              <p className="text-xs text-rose-600 py-3">{studentsError}</p>
+            ) : filteredStudents.length === 0 ? (
+              <div className="py-6 text-center text-xs text-[#647681] bg-white rounded-xl border border-dashed border-[#DCEBEA]">
+                {students.length === 0
+                  ? 'No active students are assigned to your team for this course yet.'
+                  : 'No students match your search.'}
+              </div>
+            ) : (
+              <div className="max-h-56 overflow-y-auto scroll-thin grid grid-cols-1 sm:grid-cols-2 gap-2 pr-1">
+                {filteredStudents.map((s) => {
+                  const checked = selectedSet.has(String(s._id));
+                  return (
+                    <label
+                      key={s._id}
+                      className={cx(
+                        'flex items-center gap-3 p-2.5 rounded-xl border cursor-pointer transition-all select-none',
+                        checked
+                          ? 'border-[#078F91] bg-white ring-1 ring-[#078F91]/30 shadow-xs'
+                          : 'border-[#DCEBEA] bg-white/80 hover:bg-white hover:border-[#9AD3D4]'
+                      )}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleStudent(s._id)}
+                        className="h-4 w-4 rounded border-[#9AD3D4] text-[#078F91] focus:ring-[#078F91] shrink-0"
+                      />
+                      <Avatar user={s} size={32} />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-bold text-[#142C3A] truncate">{s.name}</p>
+                        <p className="text-[11px] text-[#647681] truncate">{s.email}</p>
+                      </div>
+                      {s.teamName && (
+                        <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#E6F5F4] text-[#078F91] shrink-0 max-w-[85px] truncate" title={s.teamName}>
+                          {s.teamName}
+                        </span>
+                      )}
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* Meeting Settings & Recurrence */}
+        <section className="rounded-2xl border border-[#DCEBEA] bg-white p-4 space-y-3">
+          <h3 className="text-xs font-bold uppercase tracking-wider text-[#526B78] flex items-center gap-1.5">
+            <Sliders className="h-3.5 w-3.5 text-[#078F91]" />
+            Meeting Settings
+          </h3>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+            <label className="flex items-center gap-2 p-2.5 rounded-xl border border-[#DCEBEA] bg-[#F8FCFC] cursor-pointer">
+              <input type="checkbox" checked={f.startWithAudioMuted} onChange={setCheck('startWithAudioMuted')} className="h-4 w-4 rounded text-[#078F91]" />
+              <span className="font-medium text-[#142C3A]">Mute audio on join</span>
+            </label>
+            <label className="flex items-center gap-2 p-2.5 rounded-xl border border-[#DCEBEA] bg-[#F8FCFC] cursor-pointer">
+              <input type="checkbox" checked={f.startWithVideoMuted} onChange={setCheck('startWithVideoMuted')} className="h-4 w-4 rounded text-[#078F91]" />
+              <span className="font-medium text-[#142C3A]">Mute video on join</span>
+            </label>
+            <label className="flex items-center gap-2 p-2.5 rounded-xl border border-[#DCEBEA] bg-[#F8FCFC] cursor-pointer">
+              <input type="checkbox" checked={f.prejoinPageEnabled} onChange={setCheck('prejoinPageEnabled')} className="h-4 w-4 rounded text-[#078F91]" />
+              <span className="font-medium text-[#142C3A]">Show pre-join screen</span>
+            </label>
+          </div>
+
+          <Field label="Custom meeting link (optional)" hint="Leave blank to create a secure JaaS (8x8.vc) room automatically.">
+            <input className="input" value={f.meetingLink} onChange={set('meetingLink')} placeholder="https://8x8.vc/... (optional)" />
+          </Field>
+
+          {!initial && (
+            <div className="pt-2 border-t border-[#EDF5F5] flex flex-wrap items-center gap-3">
+              <label className="flex items-center gap-2 text-xs font-semibold text-[#142C3A] cursor-pointer">
+                <input type="checkbox" checked={f.recurrenceEnabled} onChange={setCheck('recurrenceEnabled')} className="h-4 w-4 rounded text-[#078F91]" />
+                <Repeat className="h-3.5 w-3.5 text-[#078F91]" />
+                Repeat class
+              </label>
+              {f.recurrenceEnabled && (
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <Select className="!w-32 !py-1.5" value={f.recurrenceFreq} onChange={set('recurrenceFreq')}>
+                    <option value="daily">Daily</option>
+                    <option value="weekly">Weekly</option>
+                  </Select>
+                  <span className="text-[#647681]">for</span>
+                  <input type="number" min="2" max="12" className="input !w-20 !py-1.5" value={f.recurrenceCount} onChange={set('recurrenceCount')} />
+                  <span className="text-[#647681]">sessions</span>
+                </div>
+              )}
+            </div>
+          )}
+
+          {initial?.recurrence?.seriesId && (
+            <div className="pt-2 border-t border-[#EDF5F5] flex flex-wrap items-center gap-4 text-xs">
+              <span className="font-semibold text-[#142C3A]">Recurring edit scope:</span>
+              <label className="flex items-center gap-1.5 cursor-pointer">
+                <input type="radio" name="editScope" value="single" checked={f.editScope === 'single'} onChange={set('editScope')} />
+                This occurrence only
+              </label>
+              <label className="flex items-center gap-1.5 cursor-pointer">
+                <input type="radio" name="editScope" value="series" checked={f.editScope === 'series'} onChange={set('editScope')} />
+                This and future occurrences
+              </label>
+            </div>
+          )}
+        </section>
       </div>
     </Modal>
   );
@@ -245,6 +635,7 @@ export default function LiveClasses({ role }) {
   const [tab, setTab] = useState('upcoming');
   const [form, setForm] = useState(null);
   const [att, setAtt] = useState(null);
+  const [viewStudents, setViewStudents] = useState(null);
   const [room, setRoom] = useState(null);
   const [filters, setFilters] = useState({ course: '', trainer: '' });
   const { data, loading, error, reload } = useApi(() => api.get('/live', { course: filters.course, trainer: filters.trainer, order: tab === 'past' ? 'desc' : 'asc' }), [filters.course, filters.trainer, tab], { events: ['liveclass:changed', 'attendance:update'] });
@@ -401,6 +792,38 @@ export default function LiveClasses({ role }) {
                     </p>
                   )}
 
+                  {/* Selected students summary for Trainer & Admin */}
+                  {role !== 'student' && (
+                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#DCEBEA] bg-[#F7FCFC] px-3 py-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        {Array.isArray(c.selectedStudents) && c.selectedStudents.length > 0 ? (
+                          <>
+                            <AvatarStack users={c.selectedStudents} size={24} max={3} />
+                            <span className="text-xs font-semibold text-[#142C3A] truncate">
+                              {c.selectedStudents.length} selected student{c.selectedStudents.length === 1 ? '' : 's'}
+                            </span>
+                          </>
+                        ) : (
+                          <span className="text-xs font-medium text-[#526B78]">
+                            {Array.isArray(c.selectedStudents) ? '0 selected students' : 'All enrolled (legacy)'}
+                          </span>
+                        )}
+                        {c.recurrence?.enabled && (
+                          <Badge tone="purple">
+                            <Repeat className="h-3 w-3" /> {c.recurrence.frequency}
+                          </Badge>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setViewStudents(c)}
+                        className="text-xs font-semibold text-[#078F91] hover:underline shrink-0"
+                      >
+                        View students
+                      </button>
+                    </div>
+                  )}
+
                   {/* 2x2 Specs Grid with Divider (matching reference quiz cards) */}
                   <div className="grid grid-cols-2 gap-x-4 gap-y-2 text-xs text-[#647681] pt-3 border-t border-[#DCEBEA]">
                     <div className="flex items-center justify-between">
@@ -513,6 +936,7 @@ export default function LiveClasses({ role }) {
       )}
       {form && <ClassForm initial={form._id ? form : null} courses={courses.data?.items || []} isAdmin={role === 'admin'} onClose={() => setForm(null)} onSaved={reload} />}
       {att && <AttendanceModal cls={att} onClose={() => setAtt(null)} />}
+      {viewStudents && <SelectedStudentsModal cls={viewStudents} onClose={() => setViewStudents(null)} />}
       {room && <JitsiRoom cls={room.cls} domain={room.domain} student={room.student} onClose={() => { setRoom(null); reload(); }} />}
     </>
   );

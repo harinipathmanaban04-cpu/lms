@@ -405,7 +405,12 @@ export const REPORTS = {
     }
     const rows = [];
     for (const c of classes) {
-      const students = c.course?._id ? (courseStudentsCache.get(String(c.course._id)) || []) : [];
+      const courseStudents = c.course?._id ? (courseStudentsCache.get(String(c.course._id)) || []) : [];
+      let students = courseStudents;
+      if (Array.isArray(c.selectedStudents)) {
+        const selSet = new Set(c.selectedStudents.map(String));
+        students = courseStudents.filter((s) => selSet.has(String(s._id)));
+      }
       students.forEach((s) => {
         if (f.student && String(s._id) !== String(f.student)) return;
         const a = att.find((x) => String(x.liveClass) === String(c._id) && String(x.student) === String(s._id));
@@ -430,10 +435,11 @@ export const REPORTS = {
       cache.set(cid, (await studentIdsOfCourse(cid)).length);
     }
     const rows = classes.map((c) => {
-      const a = att.filter((x) => String(x.liveClass) === String(c._id));
+      const selSet = Array.isArray(c.selectedStudents) ? new Set(c.selectedStudents.map(String)) : null;
+      const a = att.filter((x) => String(x.liveClass) === String(c._id) && (!selSet || selSet.has(String(x.student))));
       const present = a.filter((x) => x.status === 'present').length;
       const partial = a.filter((x) => x.status === 'partial').length;
-      const expected = c.course?._id ? (cache.get(String(c.course._id)) || 0) : 0;
+      const expected = selSet ? selSet.size : (c.course?._id ? (cache.get(String(c.course._id)) || 0) : 0);
       const absent = Math.max(0, expected - present - partial);
       const avgMin = a.length ? Math.round(a.reduce((s, x) => s + (x.totalSeconds || 0), 0) / a.length / 60) : 0;
       return {

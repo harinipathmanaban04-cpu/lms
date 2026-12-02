@@ -13,6 +13,18 @@ const liveClassSchema = new Schema(
     endsAt: { type: Date, required: true },
     meetingLink: { type: String, required: true },
     roomName: { type: String, required: true },
+    selectedStudents: { type: [{ type: Schema.Types.ObjectId, ref: 'User' }], default: undefined, index: true },
+    meetingSettings: {
+      startWithAudioMuted: { type: Boolean, default: false },
+      startWithVideoMuted: { type: Boolean, default: false },
+      prejoinPageEnabled: { type: Boolean, default: false },
+    },
+    recurrence: {
+      enabled: { type: Boolean, default: false },
+      frequency: { type: String, enum: ['none', 'daily', 'weekly'], default: 'none' },
+      count: { type: Number, default: 1 },
+      seriesId: { type: String, index: true, default: '' },
+    },
     status: { type: String, enum: ['scheduled', 'live', 'completed', 'cancelled'], default: 'scheduled' },
   },
   { timestamps: true }
