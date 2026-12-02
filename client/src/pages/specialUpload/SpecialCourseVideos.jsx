@@ -98,21 +98,26 @@ function postRelayFormWithProgress(path, formData, onProgress, signal) {
 
 async function runR2UploadFlow({ initRes, file, thumbFile, onProgress, signal }) {
   const videoId = initRes.videoId;
-  let useRelay = false;
+  let useRelay = typeof sessionStorage !== 'undefined' && sessionStorage.getItem('lms.r2Relay') === '1';
+  const enableRelay = () => {
+    useRelay = true;
+    try { sessionStorage.setItem('lms.r2Relay', '1'); } catch {}
+  };
 
   if (thumbFile && initRes.thumbnailUpload?.uploadUrl) {
-    try {
-      await putWithProgress(initRes.thumbnailUpload.uploadUrl, thumbFile, thumbFile.type || 'image/jpeg', null, signal);
-    } catch (e) {
-      if (e.message === 'Upload cancelled') throw e;
-      if (e.isNetworkOrCors) {
-        useRelay = true;
-        const tfd = new FormData();
-        tfd.append('chunk', thumbFile);
-        await postRelayFormWithProgress(`/special-upload/videos/${videoId}/relay-thumbnail`, tfd, null, signal);
-      } else {
-        throw e;
+    if (!useRelay) {
+      try {
+        await putWithProgress(initRes.thumbnailUpload.uploadUrl, thumbFile, thumbFile.type || 'image/jpeg', null, signal);
+      } catch (e) {
+        if (e.message === 'Upload cancelled') throw e;
+        if (e.isNetworkOrCors) enableRelay();
+        else throw e;
       }
+    }
+    if (useRelay) {
+      const tfd = new FormData();
+      tfd.append('chunk', thumbFile);
+      await postRelayFormWithProgress(`/special-upload/videos/${videoId}/relay-thumbnail`, tfd, null, signal);
     }
   }
 
@@ -136,7 +141,7 @@ async function runR2UploadFlow({ initRes, file, thumbFile, onProgress, signal })
       } catch (e) {
         if (e.message === 'Upload cancelled') throw e;
         if (!e.isNetworkOrCors) throw e;
-        useRelay = true;
+        enableRelay();
       }
     }
     if (useRelay) {
@@ -192,7 +197,7 @@ async function runR2UploadFlow({ initRes, file, thumbFile, onProgress, signal })
           } catch (e) {
             if (e.message === 'Upload cancelled') throw e;
             if (e.isNetworkOrCors) {
-              useRelay = true;
+              enableRelay();
             } else {
               throw e;
             }
