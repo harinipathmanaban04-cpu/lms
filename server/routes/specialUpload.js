@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
+import multer from 'multer';
 import { Course, courseTrainerIds } from '../models/Course.js';
 import { Video, Quiz } from '../models/Learning.js';
 import { User } from '../models/User.js';
@@ -17,6 +18,7 @@ import {
   r2HeadObject,
   r2PresignGet,
   r2PresignUploadPart,
+  r2PutObject,
 } from '../services/r2.js';
 import { persistFile } from '../services/storage.js';
 import { notifyUsers } from '../services/notify.js';
@@ -521,6 +523,72 @@ router.post('/videos/:id/complete', validate(completeSchema), asyncHandler(async
 
   await finalizeSuccessfulUpload(video, req.user);
   res.json({ ok: true, video: { _id: video._id, status: video.status, specialStatus: video.specialStatus, verifiedInR2: video.verifiedInR2 } });
+}));
+
+const chunkUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 25 * 1024 * 1024 },
+}).single('chunk');
+
+router.post('/videos/:id/relay-single', (req, res, next) => uploadVideo(req, res, next), asyncHandler(async (req, res) => {
+  const file = req.file;
+  try {
+    if (!r2Enabled()) throw new ApiError(503, 'Cloudflare R2 is not configured');
+    if (!file) throw new ApiError(400, 'Choose a video file to upload');
+    const video = await Video.findOne({ _id: mustId(req.params.id), uploadedBy: req.user._id, isSpecialUpload: true });
+    if (!video) throw new ApiError(404, 'Video not found');
+    if (!video.file?.key) throw new ApiError(400, 'R2 object key is not initialized');
+    const put = await r2PutObject({
+      key: video.file.key,
+      filePath: file.path,
+      contentType: video.file.mime || file.mimetype || 'video/mp4',
+      originalName: video.file.originalName || file.originalname,
+      size: file.size,
+    });
+    res.json({ ok: true, etag: put.etag || '' });
+  } finally {
+    await cleanup(file);
+  }
+}));
+
+router.post('/videos/:id/relay-part/:partNumber', (req, res, next) => chunkUpload(req, res, next), asyncHandler(async (req, res) => {
+  if (!r2Enabled()) throw new ApiError(503, 'Cloudflare R2 is not configured');
+  const partNumber = Number(req.params.partNumber);
+  if (!Number.isInteger(partNumber) || partNumber < 1 || partNumber > 10000) {
+    throw new ApiError(400, 'Invalid part number');
+  }
+  if (!req.file?.buffer) throw new ApiError(400, 'Missing upload chunk');
+  const video = await Video.findOne({ _id: mustId(req.params.id), uploadedBy: req.user._id, isSpecialUpload: true });
+  if (!video) throw new ApiError(404, 'Video not found');
+  if (!video.r2UploadId || !video.file?.key) throw new ApiError(400, 'Multipart upload is not initialized for this video');
+
+  const url = r2PresignUploadPart({ key: video.file.key, uploadId: video.r2UploadId, partNumber });
+  const r2Res = await fetch(url, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/octet-stream' },
+    body: req.file.buffer,
+  });
+  if (!r2Res.ok) {
+    const errText = await r2Res.text().catch(() => '');
+    throw new Error(`R2 part ${partNumber} upload failed (${r2Res.status}): ${errText.slice(0, 200)}`);
+  }
+  const etag = (r2Res.headers.get('etag') || '').replace(/"/g, '') || `part-${partNumber}`;
+  res.json({ ok: true, partNumber, etag });
+}));
+
+router.post('/videos/:id/relay-thumbnail', (req, res, next) => chunkUpload(req, res, next), asyncHandler(async (req, res) => {
+  if (!r2Enabled()) throw new ApiError(503, 'Cloudflare R2 is not configured');
+  if (!req.file?.buffer) throw new ApiError(400, 'Missing thumbnail file');
+  const video = await Video.findOne({ _id: mustId(req.params.id), uploadedBy: req.user._id, isSpecialUpload: true });
+  if (!video) throw new ApiError(404, 'Video not found');
+  if (!video.thumbnail?.key) throw new ApiError(400, 'Thumbnail key is not initialized');
+  await r2PutObject({
+    key: video.thumbnail.key,
+    buffer: req.file.buffer,
+    contentType: video.thumbnail.mime || req.file.mimetype || 'image/jpeg',
+    originalName: video.thumbnail.originalName || req.file.originalname,
+  });
+  res.json({ ok: true });
 }));
 
 /* Fallback local upload only when R2 is not configured (dev/test) */

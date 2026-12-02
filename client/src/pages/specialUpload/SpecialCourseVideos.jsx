@@ -54,20 +54,66 @@ function putWithProgress(url, blobOrFile, contentType, onProgress, signal) {
         const etag = xhr.getResponseHeader('ETag') || xhr.getResponseHeader('etag') || '';
         resolve({ etag: etag.replace(/"/g, '') });
       } else {
-        reject(new Error(`Storage upload failed (${xhr.status})`));
+        const err = new Error(`Storage upload failed (${xhr.status})`);
+        if (xhr.status === 0 || xhr.status === 403) err.isNetworkOrCors = true;
+        reject(err);
       }
     };
-    xhr.onerror = () => reject(new Error('Network interruption while uploading to Cloudflare R2'));
+    xhr.onerror = () => {
+      const err = new Error('Network interruption while uploading to Cloudflare R2');
+      err.isNetworkOrCors = true;
+      reject(err);
+    };
     xhr.onabort = () => reject(new Error('Upload cancelled'));
     xhr.send(blobOrFile);
   });
 }
 
+function postRelayFormWithProgress(path, formData, onProgress, signal) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `${BASE}/api${path}`, true);
+    if (session.token) xhr.setRequestHeader('Authorization', `Bearer ${session.token}`);
+    if (signal) {
+      if (signal.aborted) return reject(new Error('Upload cancelled'));
+      signal.addEventListener('abort', () => xhr.abort(), { once: true });
+    }
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable && onProgress) onProgress(e.loaded, e.total);
+    };
+    xhr.onload = () => {
+      let data = {};
+      try { data = JSON.parse(xhr.responseText || '{}'); } catch {}
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve(data);
+      } else {
+        reject(new Error(data.message || `Relay upload failed (${xhr.status})`));
+      }
+    };
+    xhr.onerror = () => reject(new Error('Network error while uploading video'));
+    xhr.onabort = () => reject(new Error('Upload cancelled'));
+    xhr.send(formData);
+  });
+}
+
 async function runR2UploadFlow({ initRes, file, thumbFile, onProgress, signal }) {
   const videoId = initRes.videoId;
+  let useRelay = false;
 
   if (thumbFile && initRes.thumbnailUpload?.uploadUrl) {
-    await putWithProgress(initRes.thumbnailUpload.uploadUrl, thumbFile, thumbFile.type || 'image/jpeg', null, signal);
+    try {
+      await putWithProgress(initRes.thumbnailUpload.uploadUrl, thumbFile, thumbFile.type || 'image/jpeg', null, signal);
+    } catch (e) {
+      if (e.message === 'Upload cancelled') throw e;
+      if (e.isNetworkOrCors) {
+        useRelay = true;
+        const tfd = new FormData();
+        tfd.append('chunk', thumbFile);
+        await postRelayFormWithProgress(`/special-upload/videos/${videoId}/relay-thumbnail`, tfd, null, signal);
+      } else {
+        throw e;
+      }
+    }
   }
 
   if (initRes.mode === 'local') {
@@ -78,13 +124,31 @@ async function runR2UploadFlow({ initRes, file, thumbFile, onProgress, signal })
   }
 
   if (initRes.mode === 'single') {
-    await putWithProgress(
-      initRes.uploadUrl,
-      file,
-      file.type || 'video/mp4',
-      (loaded, total) => onProgress(Math.min(99, Math.round((loaded / total) * 100))),
-      signal
-    );
+    if (!useRelay) {
+      try {
+        await putWithProgress(
+          initRes.uploadUrl,
+          file,
+          file.type || 'video/mp4',
+          (loaded, total) => onProgress(Math.min(99, Math.round((loaded / total) * 100))),
+          signal
+        );
+      } catch (e) {
+        if (e.message === 'Upload cancelled') throw e;
+        if (!e.isNetworkOrCors) throw e;
+        useRelay = true;
+      }
+    }
+    if (useRelay) {
+      const fd = new FormData();
+      fd.append('video', file);
+      await postRelayFormWithProgress(
+        `/special-upload/videos/${videoId}/relay-single`,
+        fd,
+        (loaded, total) => onProgress(Math.min(99, Math.round((loaded / total) * 100))),
+        signal
+      );
+    }
     await api.post(`/special-upload/videos/${videoId}/complete`, {
       mode: 'single',
       thumbnailUploaded: Boolean(thumbFile && initRes.thumbnailUpload),
@@ -93,7 +157,7 @@ async function runR2UploadFlow({ initRes, file, thumbFile, onProgress, signal })
     return { videoId };
   }
 
-  // Multipart upload for large 1-2 hour videos with per-part retry (up to 3 attempts)
+  // Multipart upload for large 1-2 hour videos with per-part retry & automatic server-relay fallback on R2 CORS block
   const partSize = initRes.partSize || 10 * 1024 * 1024;
   const totalParts = Math.ceil(file.size / partSize);
   const parts = [];
@@ -109,23 +173,51 @@ async function runR2UploadFlow({ initRes, file, thumbFile, onProgress, signal })
     let partEtag = '';
     for (let attempt = 1; attempt <= 3; attempt++) {
       try {
-        const { url } = await api.post(`/special-upload/videos/${videoId}/part-url`, { partNumber });
-        const res = await putWithProgress(
-          url,
-          chunk,
-          'application/octet-stream',
-          (loaded) => {
-            const totalLoaded = uploadedBytes + loaded;
-            onProgress(Math.min(99, Math.round((totalLoaded / file.size) * 100)));
-          },
-          signal
-        );
-        partEtag = res.etag;
-        lastErr = null;
-        break;
+        if (!useRelay) {
+          const { url } = await api.post(`/special-upload/videos/${videoId}/part-url`, { partNumber });
+          try {
+            const res = await putWithProgress(
+              url,
+              chunk,
+              'application/octet-stream',
+              (loaded) => {
+                const totalLoaded = uploadedBytes + loaded;
+                onProgress(Math.min(99, Math.round((totalLoaded / file.size) * 100)));
+              },
+              signal
+            );
+            partEtag = res.etag;
+            lastErr = null;
+            break;
+          } catch (e) {
+            if (e.message === 'Upload cancelled') throw e;
+            if (e.isNetworkOrCors) {
+              useRelay = true;
+            } else {
+              throw e;
+            }
+          }
+        }
+
+        if (useRelay) {
+          const pfd = new FormData();
+          pfd.append('chunk', chunk, `part-${partNumber}.bin`);
+          const res = await postRelayFormWithProgress(
+            `/special-upload/videos/${videoId}/relay-part/${partNumber}`,
+            pfd,
+            (loaded) => {
+              const totalLoaded = uploadedBytes + loaded;
+              onProgress(Math.min(99, Math.round((totalLoaded / file.size) * 100)));
+            },
+            signal
+          );
+          partEtag = res.etag;
+          lastErr = null;
+          break;
+        }
       } catch (e) {
         lastErr = e;
-        if (signal?.aborted) throw e;
+        if (signal?.aborted || e.message === 'Upload cancelled') throw e;
         await new Promise((r) => setTimeout(r, 800 * attempt));
       }
     }
