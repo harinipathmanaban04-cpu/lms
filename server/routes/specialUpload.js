@@ -15,6 +15,7 @@ import {
   r2AbortMultipartUpload,
   r2CompleteMultipartUpload,
   r2CreateMultipartUpload,
+  r2DeleteObject,
   r2HeadObject,
   r2PresignGet,
   r2PresignUploadPart,
@@ -664,6 +665,27 @@ router.post('/videos/:id/retry', validate(z.object({
   });
 
   res.json(instructions);
+}));
+
+router.delete('/videos/:id', asyncHandler(async (req, res) => {
+  const video = await Video.findOne({ _id: mustId(req.params.id), uploadedBy: req.user._id, isSpecialUpload: true });
+  if (!video) throw new ApiError(404, 'Video not found');
+  if (video.status === 'published' || video.specialStatus === 'PUBLISHED_TO_STUDENTS') {
+    throw new ApiError(409, 'Published videos cannot be deleted by the special uploader');
+  }
+  if (video.r2UploadId && video.file?.key && r2Enabled()) {
+    await r2AbortMultipartUpload({ key: video.file.key, uploadId: video.r2UploadId }).catch(() => {});
+  }
+  if (video.file?.provider === 'r2' && video.file?.key && r2Enabled()) {
+    await r2DeleteObject(video.file.key).catch(() => {});
+  }
+  if (video.thumbnail?.provider === 'r2' && video.thumbnail?.key && r2Enabled()) {
+    await r2DeleteObject(video.thumbnail.key).catch(() => {});
+  }
+  await video.deleteOne();
+  emitToUser(String(req.user._id), 'special-video:updated', { videoId: String(video._id), deleted: true });
+  await logActivity(req.user, 'special_video_delete', { entity: 'video', entityId: video._id, detail: video.title });
+  res.json({ ok: true });
 }));
 
 export default router;

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useParams, useOutletContext } from 'react-router-dom';
 import {
-  Upload, Film, Play, RefreshCw, AlertCircle, CheckCircle2, Clock, User, Image as ImageIcon, X,
+  Upload, Film, Play, RefreshCw, AlertCircle, CheckCircle2, Clock, User, Image as ImageIcon, X, Trash2,
 } from 'lucide-react';
 import { API_BASE as BASE, api, session, upload } from '../../services/api.js';
 import { useApi } from '../../hooks/useApi.js';
@@ -483,6 +483,7 @@ function SpecialVideoPreviewModal({ video, onClose }) {
 export default function SpecialCourseVideos() {
   const { courseId } = useParams();
   const { reloadCourses } = useOutletContext() || {};
+  const toast = useToast();
   const { data, loading, error, reload } = useApi(
     () => api.get(`/special-upload/courses/${courseId}`),
     [courseId],
@@ -492,6 +493,7 @@ export default function SpecialCourseVideos() {
   const [uploadOpen, setUploadOpen] = useState(false);
   const [retryTarget, setRetryTarget] = useState(null);
   const [previewVideo, setPreviewVideo] = useState(null);
+  const [deletingId, setDeletingId] = useState(null);
 
   if (loading && !data) return <PageLoader label="Loading course videos…" />;
   if (error && !data) return <ErrorState message={error} onRetry={reload} />;
@@ -503,6 +505,19 @@ export default function SpecialCourseVideos() {
   const handleDone = () => {
     reload();
     reloadCourses?.();
+  };
+
+  const removeVideo = async (v) => {
+    setDeletingId(v._id);
+    try {
+      await api.del(`/special-upload/videos/${v._id}`);
+      toast.success(`Removed "${v.title}"`);
+      handleDone();
+    } catch (e) {
+      toast.error(e.message || 'Could not remove video');
+    } finally {
+      setDeletingId(null);
+    }
   };
 
   return (
@@ -650,17 +665,43 @@ export default function SpecialCourseVideos() {
                   render: (v) => (
                     <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
                       {['UPLOAD_FAILED', 'PROCESSING_FAILED'].includes(v.specialStatus) ? (
-                        <button
-                          type="button"
-                          className="btn-soft btn-sm text-amber-700"
-                          onClick={() => { setRetryTarget(v); setUploadOpen(true); }}
-                        >
-                          <RefreshCw className="h-3.5 w-3.5" /> Retry
-                        </button>
-                      ) : v.specialStatus !== 'UPLOADING' && (
-                        <button type="button" className="btn-primary btn-sm" onClick={() => setPreviewVideo(v)}>
-                          <Play className="h-3.5 w-3.5" /> Preview
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            className="btn-soft btn-sm text-amber-700"
+                            onClick={() => { setRetryTarget(v); setUploadOpen(true); }}
+                          >
+                            <RefreshCw className="h-3.5 w-3.5" /> Retry
+                          </button>
+                          <button
+                            type="button"
+                            disabled={deletingId === v._id}
+                            className="btn-ghost btn-sm !px-2 text-rose-600 hover:bg-rose-50"
+                            title="Remove failed upload"
+                            onClick={() => removeVideo(v)}
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          {v.specialStatus !== 'UPLOADING' && (
+                            <button type="button" className="btn-primary btn-sm" onClick={() => setPreviewVideo(v)}>
+                              <Play className="h-3.5 w-3.5" /> Preview
+                            </button>
+                          )}
+                          {v.status !== 'published' && v.specialStatus !== 'PUBLISHED_TO_STUDENTS' && (
+                            <button
+                              type="button"
+                              disabled={deletingId === v._id}
+                              className="btn-ghost btn-sm !px-2 text-rose-600 hover:bg-rose-50"
+                              title="Remove upload"
+                              onClick={() => removeVideo(v)}
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          )}
+                        </>
                       )}
                     </div>
                   ),
