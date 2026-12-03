@@ -21,7 +21,7 @@ router.get('/dashboard', asyncHandler(async (req, res) => {
   const [videos, quizzes, upcoming, attempts, convs, metrics] = await Promise.all([
     Video.find({ course: { $in: cIds } }).select('status quizStatus').lean(),
     Quiz.find({ course: { $in: cIds } }).select('kind status').lean(),
-    LiveClass.find({ trainer: me, status: { $in: ['scheduled', 'live'] }, endsAt: { $gte: new Date() } }).populate('course', 'title').sort({ startsAt: 1 }).limit(5).lean(),
+    LiveClass.find({ trainer: me, isDeleted: { $ne: true }, status: { $in: ['scheduled', 'live'] }, endsAt: { $gte: new Date() } }).populate('course', 'title').sort({ startsAt: 1 }).limit(5).lean(),
     // AUDIT FIX: Scope dashboard QuizAttempt stats to currently assigned students
     QuizAttempt.find({ course: { $in: cIds }, student: { $in: studentIds }, status: 'submitted' }).select('percentage passed').lean(),
     Conversation.find({ trainer: me }).select('_id').lean(),
@@ -83,7 +83,7 @@ router.get('/courses/:id', asyncHandler(async (req, res) => {
   res.json({
     course,
     students: students.map((s) => ({ ...s.toJSON(), online: isOnline(s._id), progress: metrics.get(String(s._id))?.courses[0] || null })),
-    videos: videos.map((v) => ({ ...v, completedStudents: done.find((d) => String(d._id) === String(v._id))?.n || 0, totalStudents: studentIds.length })),
+    videos: videos.map((v) => ({ ...v, completedStudents: done.find((d) => String(d._id) === String(v._id))?.n || 0, totalStudents: Array.isArray(v.assignedStudents) ? v.assignedStudents.length : studentIds.length })),
   });
 }));
 

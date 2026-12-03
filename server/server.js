@@ -10,6 +10,7 @@ import { createApp } from './app.js';
 import { initSockets } from './sockets/index.js';
 import { ensureAdmin } from './utils/ensureAdmin.js';
 import { recoverStaleQuizJobs } from './services/quizJob.js';
+import { startLiveClassScheduler, stopLiveClassScheduler } from './services/liveScheduler.js';
 
 // Catch unhandled rejections and exceptions (logged for diagnostics).
 process.on('unhandledRejection', (reason) => {
@@ -25,6 +26,7 @@ try {
   await connectDB();
   await ensureAdmin();
   await recoverStaleQuizJobs();
+  startLiveClassScheduler();
 } catch (err) {
   console.error('Backend startup failed:', err?.message || err);
   process.exit(1);
@@ -65,6 +67,7 @@ const shutdown = (signal, { restart = false } = {}) => {
   console.log(`Received ${signal}, gracefully shutting down LMS API...`);
 
   try {
+    stopLiveClassScheduler();
     if (io) io.close();
   } catch (err) {
     console.error('Error closing Socket.IO:', err);

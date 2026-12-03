@@ -7,17 +7,26 @@ import { ApiError, round, pct } from '../utils/http.js';
 import { emitToUser, emitToUsers, emitToAdmins } from './realtime.js';
 import { notifyUsers } from './notify.js';
 import { logActivity } from './activity.js';
-import { assertStudentHasCourse } from './access.js';
+import { assertStudentHasCourse, isStudentAssignedToVideo, studentVideoFilter } from './access.js';
+
+export function videoQuizPassMarks(quiz) {
+  const total = quiz?.questions?.length || 0;
+  if (total <= 0) return config.passMarkVideoQuiz;
+  if (quiz?.passMarks && quiz.passMarks > 0 && quiz.passMarks <= total) return quiz.passMarks;
+  return Math.max(1, Math.ceil(total * (config.passMarkVideoQuiz / config.videoQuizSize)));
+}
 
 /* ------------------------------------------------------------------ sequence & unlocking */
 
-export async function publishedSequence(courseId) {
-  return Video.find({ course: courseId, status: 'published' }).sort({ sequence: 1 }).lean();
+export async function publishedSequence(courseId, studentId = null) {
+  const filter = { course: courseId, status: 'published' };
+  if (studentId) Object.assign(filter, studentVideoFilter(studentId));
+  return Video.find(filter).sort({ sequence: 1 }).lean();
 }
 
 /** Ordered lesson list for one student with the lock state computed on the server. */
 export async function studentCourseState(studentId, courseId) {
-  const videos = await publishedSequence(courseId);
+  const videos = await publishedSequence(courseId, studentId);
   const progress = await VideoProgress.find({ student: studentId, course: courseId }).lean();
   const byVideo = new Map(progress.map((p) => [String(p.video), p]));
   const quizzes = await Quiz.find({ video: { $in: videos.map((v) => v._id) } }).select('video status questions version').lean();
@@ -26,7 +35,7 @@ export async function studentCourseState(studentId, courseId) {
   const items = videos.map((v) => {
     const p = byVideo.get(String(v._id));
     const q = quizByVideo.get(String(v._id));
-    const hasQuiz = q?.status === 'published' && (q.questions?.length || 0) === config.videoQuizSize;
+    const hasQuiz = q?.status === 'published' && (q.questions?.length || 0) >= 1;
     const quizVersion = q?.version || 1;
     const validPass = Boolean(p?.passed) && (!p?.passedQuizVersion || !hasQuiz || p.passedQuizVersion >= quizVersion);
     const locked = !prevPassed;
@@ -64,6 +73,9 @@ export async function assertStudentCanUseVideo(studentId, videoId) {
   const video = await Video.findById(videoId);
   if (!video || video.status !== 'published') throw new ApiError(404, 'Video not found');
   await assertStudentHasCourse(studentId, video.course);
+  if (!isStudentAssignedToVideo(video, studentId)) {
+    throw new ApiError(403, 'You are not assigned to this video');
+  }
   const state = await studentCourseState(studentId, video.course);
   const item = state.videos.find((v) => String(v._id) === String(videoId));
   if (!item) throw new ApiError(404, 'Video not found');
@@ -181,7 +193,7 @@ export async function startAttempt(studentId, quizId) {
   const quiz = await Quiz.findById(quizId);
   if (!quiz) throw new ApiError(404, 'Quiz not found');
   await assertQuizOpen(quiz, studentId);
-  if (quiz.kind === 'video' && quiz.questions.length !== config.videoQuizSize) throw new ApiError(409, 'Quiz is not ready');
+  if (quiz.kind === 'video' && (!quiz.questions.length || quiz.questions.length > 100)) throw new ApiError(409, 'Quiz is not ready');
   let attempt = await QuizAttempt.findOne({ quiz: quiz._id, student: studentId, status: 'in_progress' });
   if (attempt && (attempt.quizVersion || 1) < (quiz.version || 1)) {
     await attempt.deleteOne();
@@ -205,7 +217,7 @@ export async function startAttempt(studentId, quizId) {
   }
   return {
     attemptId: attempt._id, quizId: quiz._id, title: quiz.title, kind: quiz.kind, attemptNo: attempt.attemptNo,
-    durationMin: quiz.durationMin, startedAt: attempt.startedAt, passRule: quiz.kind === 'video' ? `${config.passMarkVideoQuiz}/${config.videoQuizSize}` : `${quiz.passMarks}/${quiz.maxMarks}`,
+    durationMin: quiz.durationMin, startedAt: attempt.startedAt, passRule: quiz.kind === 'video' ? `${videoQuizPassMarks(quiz)}/${quiz.questions.length}` : `${quiz.passMarks}/${quiz.maxMarks}`,
     questions: publicQuestions(quiz, attempt),
   };
 }
@@ -264,7 +276,7 @@ async function gradeAttempt(quiz, attempt, answers) {
   const clampedRaw = Math.max(0, rawScore);
   const maxMarks = quiz.kind === 'video' ? total : quiz.maxMarks;
   const marks = quiz.kind === 'video' ? correct : (rawTotal > 0 ? round((clampedRaw / rawTotal) * quiz.maxMarks, 2) : 0);
-  const passed = quiz.kind === 'video' ? correct >= config.passMarkVideoQuiz : marks >= quiz.passMarks;
+  const passed = quiz.kind === 'video' ? correct >= videoQuizPassMarks(quiz) : marks >= quiz.passMarks;
   const percentage = pct(marks, maxMarks);
   const submittedAt = new Date();
   // AUDIT FIX: Atomically transition in_progress -> submitted to prevent concurrent double-submit races

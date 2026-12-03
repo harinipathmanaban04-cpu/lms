@@ -1,5 +1,6 @@
 import { Team, Course, courseTrainerIds } from '../models/Course.js';
 import { Video, VideoProgress, Quiz, QuizAttempt } from '../models/Learning.js';
+import { isStudentAssignedToVideo } from './access.js';
 import { round, pct } from '../utils/http.js';
 
 /**
@@ -25,7 +26,7 @@ export async function studentMetrics(studentIds, { courseIds = null } = {}) {
     : [];
   const cIds = courses.map((c) => c._id);
   const [videos, progress, attempts, quizzes] = await Promise.all([
-    Video.find({ course: { $in: cIds }, status: 'published' }).select('course chapterTitle title sequence').lean(),
+    Video.find({ course: { $in: cIds }, status: 'published' }).select('course chapterTitle title sequence assignedStudents').lean(),
     VideoProgress.find({ student: { $in: ids }, course: { $in: cIds } }).lean(),
     QuizAttempt.find({ student: { $in: ids }, course: { $in: cIds }, status: 'submitted' }).lean(),
     Quiz.find({ course: { $in: cIds }, status: 'published' }).select('kind course video').lean(),
@@ -41,8 +42,8 @@ export async function studentMetrics(studentIds, { courseIds = null } = {}) {
       ? courses.filter((c) => courseTrainerIds(c).some((tid) => myTrainerIds.has(tid)))
       : [];
     const rows = myCourses.map((c) => {
-      const vids = videosByCourse.get(String(c._id)) || [];
-      // AUDIT FIX: Scope VideoProgress to currently published videos so unpublished videos cannot push completion > 100%
+      const vids = (videosByCourse.get(String(c._id)) || []).filter((v) => isStudentAssignedToVideo(v, sid));
+      // AUDIT FIX: Scope VideoProgress to currently published & assigned videos so unpublished/unassigned videos cannot push completion > 100%
       const pubVidSet = new Set(vids.map((v) => String(v._id)));
       const prog = progress.filter((p) => String(p.student) === sid && String(p.course) === String(c._id) && pubVidSet.has(String(p.video)));
       const att = attempts.filter((a) => String(a.student) === sid && String(a.course) === String(c._id));
@@ -57,6 +58,7 @@ export async function studentMetrics(studentIds, { courseIds = null } = {}) {
       const pendingQuizzes = courseQuizzes.filter((q) => {
         if (best.has(String(q._id))) return false;
         if (q.kind === 'weekly') return true;
+        if (!pubVidSet.has(String(q.video))) return false;
         return prog.some((p) => String(p.video) === String(q.video) && p.watchCompleted);
       }).length;
       const last = [...prog.map((p) => p.updatedAt), ...att.map((a) => a.submittedAt)].filter(Boolean).sort((a, b) => b - a)[0] || null;
@@ -110,7 +112,7 @@ export async function studentDetail(studentId, { courseIds = null } = {}) {
     ...m,
     courses: m.courses.map((c) => ({
       ...c,
-      videos: videos.filter((v) => String(v.course) === String(c.courseId)).map((v) => {
+      videos: videos.filter((v) => String(v.course) === String(c.courseId) && isStudentAssignedToVideo(v, studentId)).map((v) => {
         const p = progress.find((x) => String(x.video) === String(v._id));
         return {
           _id: v._id, chapterTitle: v.chapterTitle, title: v.title, durationSec: v.durationSec,

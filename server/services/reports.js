@@ -57,7 +57,7 @@ export async function getReportsSummary(f = {}) {
     Video.countDocuments({ status: 'published' }),
     Quiz.countDocuments(),
     Assignment.countDocuments(),
-    LiveClass.countDocuments({ status: { $ne: 'cancelled' } }),
+    LiveClass.countDocuments({ isDeleted: { $ne: true }, status: { $ne: 'cancelled' } }),
     Certificate.countDocuments({ status: 'issued' }),
     User.find({ role: 'student' }).select('_id').lean(),
     ActivityLog.aggregate([
@@ -395,7 +395,7 @@ export const REPORTS = {
   },
 
   attendance: async (f) => {
-    const classes = await LiveClass.find({ ...(f.course ? { course: f.course } : {}), ...(f.trainer ? { trainer: f.trainer } : {}), ...range(f, 'startsAt'), status: { $ne: 'cancelled' } }).populate('course', 'title').populate('trainer', 'name').sort({ startsAt: -1 }).limit(300);
+    const classes = await LiveClass.find({ ...(f.course ? { course: f.course } : {}), ...(f.trainer ? { trainer: f.trainer } : {}), ...range(f, 'startsAt'), isDeleted: { $ne: true }, status: { $ne: 'cancelled' } }).populate('course', 'title').populate('trainer', 'name').sort({ startsAt: -1 }).limit(300);
     const att = await Attendance.find({ liveClass: { $in: classes.map((c) => c._id) } }).lean();
     const courseStudentsCache = new Map();
     for (const cid of [...new Set(classes.map((c) => c.course?._id).filter(Boolean).map(String))]) {
@@ -411,15 +411,19 @@ export const REPORTS = {
         const selSet = new Set(c.selectedStudents.map(String));
         students = courseStudents.filter((s) => selSet.has(String(s._id)));
       }
+      const scheduledMin = Math.max(1, Math.round((new Date(c.endsAt).getTime() - new Date(c.startsAt).getTime()) / 60000));
       students.forEach((s) => {
         if (f.student && String(s._id) !== String(f.student)) return;
         const a = att.find((x) => String(x.liveClass) === String(c._id) && String(x.student) === String(s._id));
         const st = a?.status || 'absent';
         if (f.status && st !== f.status) return;
-        rows.push({ class: c.title, course: c.course?.title || '', trainer: c.trainer?.name || '', date: dt(c.startsAt), student: s.name, status: st, joined: dt(a?.sessions?.[0]?.joinedAt), left: dt(a?.sessions?.[a.sessions.length - 1]?.leftAt), minutes: a ? Math.round(a.totalSeconds / 60) : 0 });
+        const firstJoin = a?.firstJoinedAt || a?.sessions?.[0]?.joinedAt;
+        const lastLeave = a?.lastLeftAt || a?.sessions?.[a.sessions.length - 1]?.leftAt;
+        const pctVal = a?.attendancePercentage ?? (a ? Math.min(100, Math.round(((a.totalSeconds || 0) / (scheduledMin * 60)) * 100)) : 0);
+        rows.push({ class: c.title, course: c.course?.title || '', trainer: c.trainer?.name || '', date: dt(c.startsAt), student: s.name, status: st, percentage: `${pctVal}%`, joined: dt(firstJoin), left: dt(lastLeave), minutes: a ? Math.round(a.totalSeconds / 60) : 0, scheduledMin });
       });
     }
-    return { title: 'Live Class Attendance Report', columns: [['class', 'Class'], ['course', 'Course'], ['trainer', 'Trainer'], ['date', 'Date'], ['student', 'Student'], ['status', 'Status'], ['joined', 'Joined'], ['left', 'Left'], ['minutes', 'Minutes']], rows };
+    return { title: 'Live Class Attendance Report', columns: [['class', 'Class'], ['course', 'Course'], ['trainer', 'Trainer'], ['date', 'Date'], ['student', 'Student'], ['status', 'Status'], ['percentage', 'Attendance %'], ['joined', 'Joined'], ['left', 'Left'], ['minutes', 'Attended (min)'], ['scheduledMin', 'Scheduled (min)']], rows };
   },
 
   liveClasses: async (f) => {
@@ -427,6 +431,7 @@ export const REPORTS = {
       ...(f.course ? { course: f.course } : {}),
       ...(f.trainer ? { trainer: f.trainer } : {}),
       ...(f.status && ['scheduled', 'live', 'completed'].includes(f.status) ? { status: f.status } : { status: { $ne: 'cancelled' } }),
+      isDeleted: { $ne: true },
       ...range(f, 'startsAt'),
     }).populate('course', 'title').populate('trainer', 'name').sort({ startsAt: -1 }).limit(500).lean();
     const att = await Attendance.find({ liveClass: { $in: classes.map((c) => c._id) } }).lean();

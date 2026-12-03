@@ -5,7 +5,7 @@ import { Course, courseQueryForTrainer } from '../models/Course.js';
 import { Quiz, QuizAttempt, Video } from '../models/Learning.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
 import { asyncHandler, validate, ApiError, mustId, uniqIds } from '../utils/http.js';
-import { assertTrainerOwnsCourse, assertTrainerCanUploadToCourse, studentIdsOfCourse, studentIdsOfTrainer } from '../services/access.js';
+import { assertTrainerOwnsCourse, assertTrainerCanUploadToCourse, studentIdsOfCourse, studentIdsOfTrainer, effectiveVideoStudentIds } from '../services/access.js';
 import { generateQuizFromMaterial, generateFlexibleQuizFromVideos, prepareWeeklyMaterial, geminiMimeFor } from '../services/gemini.js';
 import { localCopy } from '../services/storage.js';
 import { notifyUsers } from '../services/notify.js';
@@ -13,6 +13,7 @@ import { logActivity } from '../services/activity.js';
 import { emitToUser, emitToUsers } from '../services/realtime.js';
 import { config } from '../config/env.js';
 import { questionSchema, publishVideoQuiz, unpublishVideoQuiz } from './videos.js';
+import { videoQuizPassMarks } from '../services/learning.js';
 
 const router = Router();
 router.use(authenticate, requireRole('trainer'));
@@ -345,12 +346,22 @@ router.put('/:id', asyncHandler(async (req, res) => {
       title: z.string().trim().min(2).max(200).optional(),
       description: z.string().max(5000).optional(),
       durationMin: z.coerce.number().int().min(0).max(600).optional(),
-      questions: z.array(questionSchema).max(20),
+      totalQuestions: z.coerce.number().int().min(1).max(100).optional(),
+      passMarks: z.coerce.number().int().min(1).max(100).optional(),
+      questions: z.array(questionSchema).min(1, 'Add at least one question').max(100, 'Maximum 100 questions allowed'),
     }).parse(req.body);
+    if (body.totalQuestions !== undefined && body.questions.length !== body.totalQuestions) {
+      throw new ApiError(400, `Question count (${body.questions.length}) must match Total Questions (${body.totalQuestions})`);
+    }
+    if (body.passMarks !== undefined && body.passMarks > body.questions.length) {
+      throw new ApiError(400, 'Passing marks cannot exceed total questions');
+    }
     if (body.title !== undefined) q.title = body.title;
     if (body.description !== undefined) q.description = body.description;
     if (body.durationMin !== undefined) q.durationMin = body.durationMin;
     q.questions = body.questions;
+    q.maxMarks = body.questions.length;
+    q.passMarks = body.passMarks || videoQuizPassMarks({ questions: body.questions });
     q.version = (q.version || 1) + 1;
     q.source = 'manual';
   } else {
@@ -389,8 +400,16 @@ router.post('/video/:videoId', validate(z.object({
   title: z.string().trim().min(2).max(200).optional(),
   description: z.string().max(5000).optional().default(''),
   durationMin: z.coerce.number().int().min(0).max(600).optional().default(0),
-  questions: z.array(questionSchema).max(10),
+  totalQuestions: z.coerce.number().int().min(1).max(100).optional(),
+  passMarks: z.coerce.number().int().min(1).max(100).optional(),
+  questions: z.array(questionSchema).min(1, 'Add at least one question').max(100, 'Maximum 100 questions allowed'),
 })), asyncHandler(async (req, res) => {
+  if (req.body.totalQuestions !== undefined && req.body.questions.length !== req.body.totalQuestions) {
+    throw new ApiError(400, `Question count (${req.body.questions.length}) must match Total Questions (${req.body.totalQuestions})`);
+  }
+  if (req.body.passMarks !== undefined && req.body.passMarks > req.body.questions.length) {
+    throw new ApiError(400, 'Passing marks cannot exceed total questions');
+  }
   const v = await Video.findById(mustId(req.params.videoId, 'video'));
   if (!v) throw new ApiError(404, 'Video not found');
   const isOwnSpecialVideo = req.user.canUploadWithoutTeam === true
@@ -400,6 +419,7 @@ router.post('/video/:videoId', validate(z.object({
   const existing = await Quiz.findOne({ video: v._id });
   if (existing?.status === 'published') throw new ApiError(409, 'Unpublish the quiz before replacing its questions');
   const nextVersion = existing ? (existing.version || 1) + 1 : 1;
+  const computedPass = req.body.passMarks || videoQuizPassMarks({ questions: req.body.questions });
   const quiz = await Quiz.findOneAndUpdate(
     { video: v._id },
     {
@@ -412,6 +432,8 @@ router.post('/video/:videoId', validate(z.object({
         description: req.body.description || '',
         durationMin: req.body.durationMin ?? 0,
         questions: req.body.questions,
+        maxMarks: req.body.questions.length,
+        passMarks: computedPass,
         version: nextVersion,
         source: 'manual',
         status: 'draft',
@@ -422,7 +444,7 @@ router.post('/video/:videoId', validate(z.object({
   );
   v.quizStatus = 'ready'; v.quizSource = 'manual'; v.quizError = '';
   if (v.isSpecialUpload && v.status !== 'published') {
-    const nextStatus = req.body.questions?.length === config.videoQuizSize ? 'READY_TO_PUBLISH' : 'QUIZ_ADDED';
+    const nextStatus = req.body.questions?.length >= 1 ? 'READY_TO_PUBLISH' : 'QUIZ_ADDED';
     v.specialStatus = nextStatus;
     v.specialStatusHistory = v.specialStatusHistory || [];
     v.specialStatusHistory.push({ status: nextStatus, note: `Quiz saved (${req.body.questions?.length || 0} questions)`, by: req.user._id, at: new Date() });
@@ -448,7 +470,7 @@ router.post('/:id/publish', asyncHandler(async (req, res) => {
     if (!v) throw new ApiError(404, 'Video not found');
     const independent = req.body?.independent === true || req.query?.independent === '1';
     if (independent) {
-      if (q.questions.length !== config.videoQuizSize) throw new ApiError(409, `A video quiz needs exactly ${config.videoQuizSize} questions before it can be published`);
+      if (!q.questions.length || q.questions.length > 100) throw new ApiError(409, 'A video quiz needs between 1 and 100 questions before it can be published');
       const bad = q.questions.find((item) => {
         const expectedLen = item.type === 'boolean' ? 2 : 4;
         return item.options.length !== expectedLen || item.correctIndex == null || item.correctIndex < 0 || item.correctIndex >= item.options.length;
@@ -457,7 +479,7 @@ router.post('/:id/publish', asyncHandler(async (req, res) => {
       q.status = 'published';
       q.publishedAt = new Date();
       await q.save();
-      const students = await studentIdsOfCourse(q.course);
+      const students = await effectiveVideoStudentIds(v);
       emitToUsers(students, 'quiz:published', { videoId: String(v._id), quizId: String(q._id), courseId: String(q.course), title: q.title });
       await logActivity(req.user, 'quiz_publish', { entity: 'quiz', entityId: q._id, detail: q.title });
       return res.json({ quiz: q });
@@ -492,7 +514,9 @@ router.post('/:id/unpublish', asyncHandler(async (req, res) => {
       q.status = 'draft';
       await q.save();
       await QuizAttempt.deleteMany({ quiz: q._id, status: 'in_progress' });
-      emitToUsers(await studentIdsOfCourse(q.course), 'assignment:changed', { type: 'quiz_unpublished', courseId: String(q.course) });
+      const v = await Video.findById(q.video);
+      const targetStudents = v ? await effectiveVideoStudentIds(v) : await studentIdsOfCourse(q.course);
+      emitToUsers(targetStudents, 'assignment:changed', { type: 'quiz_unpublished', courseId: String(q.course) });
       return res.json({ quiz: q });
     }
     await unpublishVideoQuiz(req.user, await Video.findById(q.video));

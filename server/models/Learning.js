@@ -41,6 +41,7 @@ const videoSchema = new Schema(
     course: ref('Course', { required: true, index: true }),
     trainer: ref('User', { required: function () { return !this.isSpecialUpload; }, default: null, index: true }),
     assignedTrainerIds: [ref('User')],
+    assignedStudents: { type: [ref('User')], default: undefined, index: true },
     uploadedBy: ref('User', { default: null, index: true }),
     uploadedByName: { type: String, default: '' },
     uploaderRole: { type: String, enum: ['trainer', 'admin', 'SPECIAL_UPLOAD_TRAINER'], default: 'trainer' },

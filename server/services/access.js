@@ -1,6 +1,6 @@
 import { Team, Course, courseTrainerIds, courseQueryForTrainer } from '../models/Course.js';
 import { User } from '../models/User.js';
-import { ApiError, mustId } from '../utils/http.js';
+import { ApiError, mustId, isId } from '../utils/http.js';
 
 /** The trainer a student is assigned to (via their single team), or null. */
 export async function trainerOfStudent(studentId) {
@@ -87,6 +87,46 @@ export async function effectiveClassStudentIds(liveClass) {
     return [...new Set(liveClass.selectedStudents.map((id) => String(id?._id || id)).filter(Boolean))];
   }
   return studentIdsOfCourse(liveClass.course?._id || liveClass.course);
+}
+
+/** Checks whether a student is in `video.assignedStudents` (or legacy video without `assignedStudents`). */
+export function isStudentAssignedToVideo(video, studentId) {
+  if (!video) return false;
+  if (Array.isArray(video.assignedStudents)) {
+    return video.assignedStudents.some((id) => String(id?._id || id) === String(studentId));
+  }
+  return true;
+}
+
+/** MongoDB query filter restricting Video results to videos where the student is assigned (or legacy videos without `assignedStudents`). */
+export function studentVideoFilter(studentId) {
+  return { $or: [{ assignedStudents: studentId }, { assignedStudents: { $exists: false } }] };
+}
+
+/** Returns the effective target student IDs for a video (assignedStudents if set, else course students for legacy videos). */
+export async function effectiveVideoStudentIds(video) {
+  if (Array.isArray(video?.assignedStudents)) {
+    return [...new Set(video.assignedStudents.map((id) => String(id?._id || id)).filter(Boolean))];
+  }
+  return studentIdsOfCourse(video.course?._id || video.course);
+}
+
+/** Validates and deduplicates student IDs for a trainer+course, rejecting empty or unauthorized selections. */
+export async function validateVideoAssignedStudents(trainerId, courseId, rawIds) {
+  const uniqueRaw = [...new Set((rawIds || []).map(String).filter(Boolean))];
+  if (!uniqueRaw.length) {
+    throw new ApiError(400, 'Select at least one student to assign this video');
+  }
+  for (const id of uniqueRaw) {
+    if (!isId(id)) throw new ApiError(400, 'Invalid student ID in selection');
+  }
+  const eligible = await trainerStudentsForCourse(trainerId, courseId);
+  const eligibleSet = new Set(eligible.map((s) => String(s._id)));
+  const unauthorized = uniqueRaw.filter((id) => !eligibleSet.has(id));
+  if (unauthorized.length) {
+    throw new ApiError(403, 'One or more selected students are not assigned to you for this course');
+  }
+  return uniqueRaw;
 }
 
 /** Returns active students assigned to a trainer for a specific course (with team info). */

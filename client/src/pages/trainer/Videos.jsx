@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Upload, Plus, Film, Trash2, Pencil, Eye, Sparkles, RefreshCw, ArrowUp, ArrowDown,
   Rocket, EyeOff, FileText, X, CheckCircle2, AlertCircle, ListChecks, Link2, BookOpen, Clock,
+  Users, UserCheck, Search, CheckSquare, Square,
 } from 'lucide-react';
 import { api, upload, mediaUrl } from '../../services/api.js';
 import { getSocket } from '../../socket/socket.js';
@@ -9,7 +10,7 @@ import { useApi } from '../../hooks/useApi.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import {
-  PageHeader, Modal, Field, Select, StatusBadge, Badge, EmptyState,
+  PageHeader, Modal, Field, Select, StatusBadge, Badge, EmptyState, Avatar,
   PageLoader, ErrorState, Spinner, useConfirm, useAction, Tabs, Menu, MenuItem, ProgressBar, SectionCard, cx,
 } from '../../components/ui.jsx';
 import { QuestionsEditor, QuizPreview, blankQuestion, validateQuestions, cleanQuestions } from '../../components/QuizEditor.jsx';
@@ -43,6 +44,191 @@ const readDuration = (file) =>
   });
 
 /* =========================================================================
+   SHARED STUDENT ASSIGNMENT SELECTOR (Matches Live Class UI Pattern)
+   ========================================================================= */
+function StudentAssignmentSelector({ courseId, selectedIds, onChange, disabled = false }) {
+  const [students, setStudents] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [search, setSearch] = useState('');
+
+  useEffect(() => {
+    if (!courseId) {
+      setStudents([]);
+      onChange([]);
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    setError('');
+    api.get('/trainer/videos/trainer-students', { courseId })
+      .then((res) => {
+        if (cancelled) return;
+        const list = res?.items || [];
+        setStudents(list);
+        const validSet = new Set(list.map((s) => String(s._id)));
+        onChange((prev) => prev.filter((id) => validSet.has(String(id))));
+      })
+      .catch((e) => {
+        if (cancelled) return;
+        setStudents([]);
+        setError(e.message || 'Could not load assigned students');
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [courseId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const filteredStudents = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return students;
+    return students.filter((s) =>
+      (s.name || '').toLowerCase().includes(q) ||
+      (s.email || '').toLowerCase().includes(q) ||
+      (s.teamName || '').toLowerCase().includes(q)
+    );
+  }, [students, search]);
+
+  const selectedSet = useMemo(() => new Set(selectedIds.map(String)), [selectedIds]);
+  const selectedStudentsList = useMemo(
+    () => students.filter((s) => selectedSet.has(String(s._id))),
+    [students, selectedSet]
+  );
+
+  const toggleStudent = (id) => {
+    if (disabled) return;
+    const sid = String(id);
+    onChange((prev) => (prev.includes(sid) ? prev.filter((x) => x !== sid) : [...prev, sid]));
+  };
+  const selectAll = () => !disabled && onChange(students.map((s) => String(s._id)));
+  const clearAll = () => !disabled && onChange([]);
+
+  return (
+    <section className="rounded-2xl border border-[#C7E6E5] bg-[#F7FCFC] p-4 shadow-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <div>
+          <h3 className="text-sm font-bold text-[#142C3A] flex items-center gap-2">
+            <UserCheck className="h-4 w-4 text-[#078F91]" />
+            Assign Video To Students
+          </h3>
+          <p className="text-xs text-[#647681] mt-0.5">
+            {selectedIds.length} of {students.length} student{students.length === 1 ? '' : 's'} selected
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={selectAll}
+            disabled={disabled || !students.length || selectedIds.length === students.length}
+            className="btn-ghost btn-sm !text-xs !py-1 !px-2.5 disabled:opacity-40"
+          >
+            <CheckSquare className="h-3.5 w-3.5 text-[#078F91]" /> Select All
+          </button>
+          <button
+            type="button"
+            onClick={clearAll}
+            disabled={disabled || selectedIds.length === 0}
+            className="btn-ghost btn-sm !text-xs !py-1 !px-2.5 text-rose-600 hover:!bg-rose-50 disabled:opacity-40"
+          >
+            <Square className="h-3.5 w-3.5" /> Clear Selection
+          </button>
+        </div>
+      </div>
+
+      {selectedStudentsList.length > 0 && (
+        <div className="flex flex-wrap gap-1.5 mb-3">
+          {selectedStudentsList.map((s) => (
+            <span
+              key={s._id}
+              className="inline-flex items-center gap-1.5 pl-2 pr-1.5 py-1 rounded-full text-xs font-medium bg-white border border-[#9AD3D4] text-[#142C3A] shadow-xs"
+            >
+              <Avatar user={s} size={18} />
+              <span className="max-w-[140px] truncate">{s.name}</span>
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={() => toggleStudent(s._id)}
+                className="p-0.5 rounded-full text-[#647681] hover:text-rose-600 hover:bg-rose-50 transition"
+                aria-label={`Remove ${s.name}`}
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+
+      <div className="relative mb-3">
+        <Search className="h-4 w-4 text-[#647681] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+        <input
+          type="text"
+          className="input !pl-9 !bg-white"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          disabled={disabled}
+          placeholder="Search students by name, email, or team…"
+        />
+      </div>
+
+      {loading ? (
+        <div className="py-6 text-center text-xs text-[#647681] flex items-center justify-center gap-2">
+          <Spinner className="h-4 w-4" /> Loading assigned students…
+        </div>
+      ) : error ? (
+        <p className="text-xs text-rose-600 py-3">{error}</p>
+      ) : filteredStudents.length === 0 ? (
+        <div className="py-6 text-center text-xs text-[#647681] bg-white rounded-xl border border-dashed border-[#DCEBEA]">
+          {students.length === 0
+            ? 'No active students are assigned to your team for this course yet.'
+            : 'No students match your search.'}
+        </div>
+      ) : (
+        <div className="max-h-56 overflow-y-auto scroll-thin grid grid-cols-1 sm:grid-cols-2 gap-2 pr-1">
+          {filteredStudents.map((s) => {
+            const checked = selectedSet.has(String(s._id));
+            return (
+              <label
+                key={s._id}
+                className={cx(
+                  'flex items-center gap-3 p-2.5 rounded-xl border cursor-pointer transition-all select-none',
+                  checked
+                    ? 'border-[#078F91] bg-white ring-1 ring-[#078F91]/30 shadow-xs'
+                    : 'border-[#DCEBEA] bg-white/80 hover:bg-white hover:border-[#9AD3D4]'
+                )}
+              >
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  disabled={disabled}
+                  onChange={() => toggleStudent(s._id)}
+                  className="h-4 w-4 rounded border-[#9AD3D4] text-[#078F91] focus:ring-[#078F91] shrink-0"
+                />
+                <Avatar user={s} size={32} />
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-bold text-[#142C3A] truncate">{s.name}</p>
+                  <p className="text-[11px] text-[#647681] truncate">{s.email}</p>
+                  {s.teamName && (
+                    <p className="text-[10px] text-[#078F91] font-medium truncate">{s.teamName}</p>
+                  )}
+                </div>
+              </label>
+            );
+          })}
+        </div>
+      )}
+
+      {!loading && !error && selectedIds.length === 0 && (
+        <p className="text-xs font-medium text-rose-600 mt-2.5 flex items-center gap-1.5">
+          <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+          Select at least one student before saving or publishing this video.
+        </p>
+      )}
+    </section>
+  );
+}
+
+/* =========================================================================
    OPTION 1: INDEPENDENT VIDEO UPLOAD MODAL (NO QUIZ REQUIRED)
    ========================================================================= */
 function UploadVideoModal({ courses, defaultCourse, onClose, onDone }) {
@@ -52,6 +238,7 @@ function UploadVideoModal({ courses, defaultCourse, onClose, onDone }) {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [durationSec, setDurationSec] = useState(60);
+  const [selectedStudentIds, setSelectedStudentIds] = useState([]);
   const [file, setFile] = useState(null);
   const [pct, setPct] = useState(0);
   const [running, setRunning] = useState(false);
@@ -79,6 +266,7 @@ function UploadVideoModal({ courses, defaultCourse, onClose, onDone }) {
     if (!chapterTitle.trim()) return toast.error('Enter a chapter name');
     if (!title.trim()) return toast.error('Enter a lesson title');
     if (!file) return toast.error('Select a video file to upload');
+    if (selectedStudentIds.length === 0) return toast.error('Select at least one student for this video');
 
     setRunning(true);
     setPct(0);
@@ -88,13 +276,14 @@ function UploadVideoModal({ courses, defaultCourse, onClose, onDone }) {
     fd.append('title', title.trim());
     fd.append('description', description.trim());
     fd.append('durationSec', String(Math.max(1, Number(durationSec) || 60)));
+    fd.append('assignedStudents', JSON.stringify(selectedStudentIds));
     fd.append('skipQuiz', 'true');
     fd.append('status', publishNow ? 'published' : 'draft');
     fd.append('video', file);
 
     try {
       await upload('/trainer/videos', fd, setPct);
-      toast.success(publishNow ? 'Video uploaded and published. Click Add Quiz to attach 5 questions.' : 'Video saved as draft. Click Add Quiz to attach 5 questions.');
+      toast.success(publishNow ? 'Video uploaded and published to selected students.' : 'Video saved as draft for selected students.');
       onDone?.();
       onClose();
     } catch (e) {
@@ -111,17 +300,17 @@ function UploadVideoModal({ courses, defaultCourse, onClose, onDone }) {
       dismissable={!running}
       size="lg"
       title="Upload Video"
-      subtitle="Upload a lesson video independently without creating a quiz."
+      subtitle="Upload a lesson video and assign it to specific students."
       footer={
         <>
           <button type="button" className="btn-ghost" disabled={running} onClick={onClose}>
             Cancel
           </button>
-          <button type="button" className="btn-soft" disabled={running || !file} onClick={() => submit(false)}>
+          <button type="button" className="btn-soft" disabled={running || !file || selectedStudentIds.length === 0} onClick={() => submit(false)}>
             {running ? <Spinner className="h-4 w-4" /> : <FileText className="h-4 w-4" />}
             Save Video
           </button>
-          <button type="button" className="btn-primary" disabled={running || !file} onClick={() => submit(true)}>
+          <button type="button" className="btn-primary" disabled={running || !file || selectedStudentIds.length === 0} onClick={() => submit(true)}>
             {running ? <Spinner className="h-4 w-4 !text-white" /> : <Rocket className="h-4 w-4" />}
             Publish Video
           </button>
@@ -210,6 +399,13 @@ function UploadVideoModal({ courses, defaultCourse, onClose, onDone }) {
             <p className="text-xs text-[#667984] mt-1">Uploading video…</p>
           </div>
         )}
+
+        <StudentAssignmentSelector
+          courseId={courseId}
+          selectedIds={selectedStudentIds}
+          onChange={setSelectedStudentIds}
+          disabled={running}
+        />
       </div>
     </Modal>
   );
@@ -673,19 +869,25 @@ function UploadQuizModal({ initial, courses, defaultCourse, onClose, onSaved }) 
    ========================================================================= */
 function QuizReview({ videoId, initialTab = 'edit', onClose, onChanged }) {
   const toast = useToast();
+  const confirm = useConfirm();
   const [busy, run] = useAction(toast);
   const [qs, setQs] = useState(null);
   const [tab, setTab] = useState(initialTab);
+  const [totalQuestions, setTotalQuestions] = useState(5);
+  const [countInput, setCountInput] = useState('5');
   const [quizMeta, setQuizMeta] = useState({ title: '', description: '', durationMin: 0 });
   const { data, reload } = useApi(() => api.get(`/trainer/videos/${videoId}`), [videoId]);
 
   useEffect(() => {
     if (data) {
+      const initialCount = data.quiz?.questions?.length || 5;
       setQs(
         data.quiz?.questions?.length
           ? data.quiz.questions.map((q) => ({ ...q }))
-          : Array.from({ length: 5 }, () => blankQuestion('single'))
+          : Array.from({ length: initialCount }, () => blankQuestion('single'))
       );
+      setTotalQuestions(initialCount);
+      setCountInput(String(initialCount));
       setQuizMeta({
         title: data.quiz?.title || `${data.video.title} – Quiz`,
         description: data.quiz?.description || '',
@@ -698,15 +900,70 @@ function QuizReview({ videoId, initialTab = 'edit', onClose, onChanged }) {
   const { video, quiz } = data;
   const videoPublished = video.status === 'published';
   const quizPublished = quiz?.status === 'published';
+  const passingMarks = Math.max(1, Math.ceil(totalQuestions * 0.8));
+
+  const applyQuestionCount = async (rawVal) => {
+    if (quizPublished) return;
+    const parsed = Math.max(1, Math.min(100, Math.round(Number(rawVal) || 1)));
+    setCountInput(String(parsed));
+    if (parsed === qs.length) {
+      setTotalQuestions(parsed);
+      return;
+    }
+    if (parsed > qs.length) {
+      const extra = Array.from({ length: parsed - qs.length }, () => blankQuestion('single'));
+      setQs([...qs, ...extra]);
+      setTotalQuestions(parsed);
+      return;
+    }
+    const removed = qs.slice(parsed);
+    const hasData = removed.some(
+      (q) =>
+        (q.text || '').trim().length > 0 ||
+        (q.options || []).some((o) => String(o).trim().length > 0) ||
+        (q.explanation || '').trim().length > 0
+    );
+    if (hasData) {
+      const ok = await confirm({
+        title: 'Reduce total questions?',
+        message: `Questions ${parsed + 1} to ${qs.length} contain entered data and will be removed.`,
+        confirmLabel: 'Remove questions',
+        tone: 'danger',
+      });
+      if (!ok) {
+        setCountInput(String(qs.length));
+        setTotalQuestions(qs.length);
+        return;
+      }
+    }
+    setQs(qs.slice(0, parsed));
+    setTotalQuestions(parsed);
+  };
+
+  const handleQuestionsChange = (nextQs) => {
+    if (nextQs.length < 1) {
+      toast.error('A quiz must have at least 1 question');
+      return;
+    }
+    setQs(nextQs);
+    setTotalQuestions(nextQs.length);
+    setCountInput(String(nextQs.length));
+  };
 
   const save = async (silent) => {
     if (!quizMeta.title.trim()) { toast.error('Enter a quiz title'); return null; }
-    const err = validateQuestions(qs, 5);
+    if (qs.length !== totalQuestions) {
+      toast.error(`Question count (${qs.length}) must match Total Questions (${totalQuestions}).`);
+      return null;
+    }
+    const err = validateQuestions(qs, totalQuestions);
     if (err) { toast.error(err); return null; }
     const body = {
       title: quizMeta.title.trim(),
       description: quizMeta.description.trim(),
       durationMin: Math.max(0, Number(quizMeta.durationMin) || 0),
+      totalQuestions,
+      passMarks: passingMarks,
       questions: cleanQuestions(qs),
     };
     const r = await run(
@@ -755,8 +1012,8 @@ function QuizReview({ videoId, initialTab = 'edit', onClose, onChanged }) {
         </>
       }
     >
-      <div className="grid sm:grid-cols-3 gap-3 mb-4">
-        <Field label="Quiz Title" className="sm:col-span-2">
+      <div className="grid sm:grid-cols-12 gap-3 mb-4">
+        <Field label="Quiz Title" className="sm:col-span-6">
           <input
             className="input"
             value={quizMeta.title}
@@ -765,7 +1022,7 @@ function QuizReview({ videoId, initialTab = 'edit', onClose, onChanged }) {
             placeholder="e.g. Introduction – Assessment"
           />
         </Field>
-        <Field label="Duration (minutes, optional)">
+        <Field label="Duration (minutes, optional)" className="sm:col-span-3">
           <input
             type="number"
             min="0"
@@ -776,21 +1033,46 @@ function QuizReview({ videoId, initialTab = 'edit', onClose, onChanged }) {
             onChange={(e) => setQuizMeta((s) => ({ ...s, durationMin: Number(e.target.value) }))}
           />
         </Field>
-        <Field label="Quiz Description / Instructions" className="sm:col-span-3">
+        <Field label="Total Questions" className="sm:col-span-3">
+          <input
+            type="number"
+            min="1"
+            max="100"
+            className="input"
+            value={countInput}
+            disabled={quizPublished}
+            onChange={(e) => {
+              const val = e.target.value;
+              setCountInput(val);
+              const n = Number(val);
+              if (Number.isInteger(n) && n >= 1 && n <= 100 && n >= qs.length) {
+                applyQuestionCount(n);
+              }
+            }}
+            onBlur={() => applyQuestionCount(countInput)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                applyQuestionCount(countInput);
+              }
+            }}
+          />
+        </Field>
+        <Field label="Quiz Description / Instructions" className="sm:col-span-12">
           <input
             className="input"
             value={quizMeta.description}
             disabled={quizPublished}
             onChange={(e) => setQuizMeta((s) => ({ ...s, description: e.target.value }))}
-            placeholder="Instructions shown to students before starting (5 questions · 4/5 required to pass)"
+            placeholder={`Instructions shown to students before starting (${totalQuestions} questions · ${passingMarks}/${totalQuestions} required to pass)`}
           />
         </Field>
       </div>
 
       <div className="flex flex-wrap gap-2 mb-4 text-xs">
-        <Badge tone="brand">Total Questions: 5</Badge>
-        <Badge tone="green">Passing Marks: 4 / 5</Badge>
-        <Badge tone="slate">Marks / Question: 1 (Total: 5)</Badge>
+        <Badge tone="brand">Total Questions: {totalQuestions}</Badge>
+        <Badge tone="green">Passing Marks: {passingMarks} / {totalQuestions}</Badge>
+        <Badge tone="slate">Marks / Question: 1 (Total: {totalQuestions})</Badge>
         <Badge tone={quizPublished ? 'green' : quiz ? 'amber' : 'slate'}>
           {quizPublished ? 'Quiz Published' : quiz ? 'Quiz Draft' : 'Quiz Not Added'}
         </Badge>
@@ -800,12 +1082,12 @@ function QuizReview({ videoId, initialTab = 'edit', onClose, onChanged }) {
         value={tab}
         onChange={setTab}
         tabs={[
-          { id: 'edit', label: quizPublished ? 'Questions' : 'Edit Questions (5)' },
+          { id: 'edit', label: quizPublished ? `Questions (${qs.length})` : `Edit Questions (${qs.length})` },
           { id: 'preview', label: 'Preview Quiz' },
         ]}
       />
-      {tab === 'edit' && <QuestionsEditor questions={qs} onChange={setQs} readOnly={quizPublished} fixedCount={5} />}
-      {tab === 'preview' && (qs.length ? <QuizPreview questions={qs} title={quizMeta.title} passingScore={4} /> : <EmptyState compact title="Nothing to preview" />)}
+      {tab === 'edit' && <QuestionsEditor questions={qs} onChange={handleQuestionsChange} readOnly={quizPublished} fixedCount={totalQuestions} />}
+      {tab === 'preview' && (qs.length ? <QuizPreview questions={qs} title={quizMeta.title} passingScore={passingMarks} /> : <EmptyState compact title="Nothing to preview" />)}
     </Modal>
   );
 }
@@ -821,15 +1103,27 @@ function EditVideo({ video, onClose, onSaved }) {
     description: video.description || '',
     durationSec: video.durationSec,
   });
+  const [selectedStudentIds, setSelectedStudentIds] = useState(() =>
+    Array.isArray(video.assignedStudents)
+      ? video.assignedStudents.map((s) => String(s._id || s))
+      : []
+  );
   const [newFile, setNewFile] = useState(null);
   const [pct, setPct] = useState(0);
   const [busy, setBusy] = useState(false);
   const set = (k) => (e) => setF((s) => ({ ...s, [k]: e.target.value }));
 
   const save = async () => {
+    if (selectedStudentIds.length === 0) {
+      return toast.error('Select at least one student for this video');
+    }
     setBusy(true);
     try {
-      await api.patch(`/trainer/videos/${video._id}`, { ...f, durationSec: Number(f.durationSec) || 60 });
+      await api.patch(`/trainer/videos/${video._id}`, {
+        ...f,
+        durationSec: Number(f.durationSec) || 60,
+        assignedStudents: selectedStudentIds,
+      });
       if (newFile) {
         const fd = new FormData();
         fd.append('durationSec', String(Number(f.durationSec) || 60));
@@ -850,44 +1144,54 @@ function EditVideo({ video, onClose, onSaved }) {
     <Modal
       open
       onClose={busy ? undefined : onClose}
+      size="lg"
       title="Edit Video"
       footer={
         <>
           <button className="btn-ghost" disabled={busy} onClick={onClose}>Cancel</button>
-          <button className="btn-primary" disabled={busy} onClick={save}>
+          <button className="btn-primary" disabled={busy || selectedStudentIds.length === 0} onClick={save}>
             {busy && <Spinner className="h-4 w-4 !text-white" />}Save Changes
           </button>
         </>
       }
     >
-      <div className="grid sm:grid-cols-2 gap-4">
-        <Field label="Lesson Title" className="sm:col-span-2">
-          <input className="input" value={f.title} onChange={set('title')} />
-        </Field>
-        <Field label="Chapter">
-          <input className="input" value={f.chapterTitle} onChange={set('chapterTitle')} />
-        </Field>
-        <Field label="Duration (seconds)">
-          <input className="input" type="number" min="1" value={f.durationSec} onChange={set('durationSec')} />
-        </Field>
-        <Field label="Description" className="sm:col-span-2">
-          <textarea className="input min-h-[84px]" value={f.description} onChange={set('description')} />
-        </Field>
-        <Field label="Replace Video File (optional)" className="sm:col-span-2">
-          <input
-            type="file"
-            accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov"
-            className="input !py-2 text-xs"
-            onChange={async (e) => {
-              const file = e.target.files?.[0];
-              if (!file) return;
-              setNewFile(file);
-              const d = await readDuration(file);
-              if (d > 0) setF((s) => ({ ...s, durationSec: d }));
-            }}
-          />
-          {busy && newFile && <div className="mt-2"><ProgressBar value={pct} showLabel /></div>}
-        </Field>
+      <div className="space-y-4">
+        <div className="grid sm:grid-cols-2 gap-4">
+          <Field label="Lesson Title" className="sm:col-span-2">
+            <input className="input" value={f.title} onChange={set('title')} />
+          </Field>
+          <Field label="Chapter">
+            <input className="input" value={f.chapterTitle} onChange={set('chapterTitle')} />
+          </Field>
+          <Field label="Duration (seconds)">
+            <input className="input" type="number" min="1" value={f.durationSec} onChange={set('durationSec')} />
+          </Field>
+          <Field label="Description" className="sm:col-span-2">
+            <textarea className="input min-h-[84px]" value={f.description} onChange={set('description')} />
+          </Field>
+          <Field label="Replace Video File (optional)" className="sm:col-span-2">
+            <input
+              type="file"
+              accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov"
+              className="input !py-2 text-xs"
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                setNewFile(file);
+                const d = await readDuration(file);
+                if (d > 0) setF((s) => ({ ...s, durationSec: d }));
+              }}
+            />
+            {busy && newFile && <div className="mt-2"><ProgressBar value={pct} showLabel /></div>}
+          </Field>
+        </div>
+
+        <StudentAssignmentSelector
+          courseId={video.course?._id || video.course}
+          selectedIds={selectedStudentIds}
+          onChange={setSelectedStudentIds}
+          disabled={busy}
+        />
       </div>
     </Modal>
   );
@@ -1179,7 +1483,14 @@ export default function Videos() {
                     <button
                       type="button"
                       className="btn-primary btn-sm"
-                      onClick={() => act(() => api.post(`/trainer/videos/${v._id}/publish`, { independent: !v.quiz }), 'Published to students')}
+                      onClick={() => {
+                        if (!Array.isArray(v.assignedStudents) || v.assignedStudents.length === 0) {
+                          toast.info('Select at least one student to assign before publishing.');
+                          setModal({ type: 'editVideo', video: v });
+                          return;
+                        }
+                        act(() => api.post(`/trainer/videos/${v._id}/publish`, { independent: !v.quiz }), 'Published to students');
+                      }}
                     >
                       <Rocket className="h-3.5 w-3.5" />Publish
                     </button>
@@ -1271,6 +1582,12 @@ export default function Videos() {
                           </div>
                           <div className="flex items-center gap-2 flex-wrap">
                             <StatusBadge status={v.status} />
+                            <Badge tone="teal">
+                              <Users className="h-3 w-3" />
+                              {Array.isArray(v.assignedStudents)
+                                ? `${v.assignedStudents.length} student${v.assignedStudents.length === 1 ? '' : 's'}`
+                                : 'All enrolled'}
+                            </Badge>
                             {v.quiz ? (
                               <Badge tone={v.quiz.status === 'published' ? 'green' : 'amber'}>
                                 {v.quiz.status === 'published' ? 'Quiz Published' : 'Quiz Draft'}
@@ -1305,7 +1622,14 @@ export default function Videos() {
                               <button
                                 type="button"
                                 className="btn-primary btn-sm"
-                                onClick={() => act(() => api.post(`/trainer/videos/${v._id}/publish`, { independent: true }), 'Video published')}
+                                onClick={() => {
+                                  if (!Array.isArray(v.assignedStudents) || v.assignedStudents.length === 0) {
+                                    toast.info('Select at least one student to assign before publishing.');
+                                    setModal({ type: 'editVideo', video: v });
+                                    return;
+                                  }
+                                  act(() => api.post(`/trainer/videos/${v._id}/publish`, { independent: true }), 'Video published');
+                                }}
                               >
                                 <Rocket className="h-3.5 w-3.5" />Publish Video
                               </button>

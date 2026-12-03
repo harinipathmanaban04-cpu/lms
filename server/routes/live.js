@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import crypto from 'crypto';
-import { LiveClass } from '../models/Comms.js';
+import { LiveClass, Attendance } from '../models/Comms.js';
 import { Course, courseQueryForTrainer } from '../models/Course.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
 import { asyncHandler, validate, ApiError, mustId, isId } from '../utils/http.js';
@@ -14,7 +14,8 @@ import {
   assertStudentCanAccessLiveClass,
   effectiveClassStudentIds,
 } from '../services/access.js';
-import { attendanceView, joinClass, leaveClass, heartbeatClass, classWindowOpen, getStudentAttendances } from '../services/attendance.js';
+import { attendanceView, joinClass, leaveClass, heartbeatClass, classWindowOpen, getStudentAttendances, closeOpenSessionsForClass } from '../services/attendance.js';
+import { scheduleClassTimers, clearClassTimers, endAndFinalizeClass } from '../services/liveScheduler.js';
 import { notifyUsers } from '../services/notify.js';
 import { logActivity } from '../services/activity.js';
 import { emitToUsers, emitToAdmins } from '../services/realtime.js';
@@ -25,7 +26,15 @@ const router = Router();
 router.use(authenticate);
 
 const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24);
-export const liveStatus = (c, now = new Date()) => (c.status === 'cancelled' ? 'cancelled' : now > c.endsAt ? 'completed' : now >= c.startsAt || c.status === 'live' ? 'live' : 'scheduled');
+export const liveStatus = (c, now = new Date()) => (
+  c.status === 'cancelled'
+    ? 'cancelled'
+    : c.status === 'completed' || now >= new Date(c.endsAt)
+      ? 'completed'
+      : c.status === 'live' || now >= new Date(c.startsAt)
+        ? 'live'
+        : 'scheduled'
+);
 const view = (c, extra = {}, { hideSelectedStudents = false } = {}) => {
   const o = c.toObject ? c.toObject() : { ...c };
   if (jaasEnabled() && o.roomName && (!o.meetingLink || o.meetingLink.includes('meet.jit.si'))) {
@@ -54,7 +63,7 @@ const createBody = z.object({
   title: z.string().trim().min(2, 'Class title is required').max(200),
   description: z.string().trim().max(2000).optional().default(''),
   startsAt: z.coerce.date(),
-  durationMin: z.coerce.number().int().min(10, 'Minimum 10 minutes').max(480),
+  durationMin: z.coerce.number().int().min(1, 'Minimum 1 minute').max(480),
   meetingLink: z.string().trim().url('Enter a valid meeting link').refine((u) => u.startsWith('https://'), 'Meeting link must use https').optional().or(z.literal('')),
   selectedStudents: z.array(z.string()).min(1, 'Select at least one student'),
   meetingSettings: meetingSettingsSchema,
@@ -65,7 +74,7 @@ const patchBody = z.object({
   title: z.string().trim().min(2, 'Class title is required').max(200).optional(),
   description: z.string().trim().max(2000).optional(),
   startsAt: z.coerce.date().optional(),
-  durationMin: z.coerce.number().int().min(10, 'Minimum 10 minutes').max(480).optional(),
+  durationMin: z.coerce.number().int().min(1, 'Minimum 1 minute').max(480).optional(),
   meetingLink: z.string().trim().url('Enter a valid meeting link').refine((u) => u.startsWith('https://'), 'Meeting link must use https').optional().or(z.literal('')),
   selectedStudents: z.array(z.string()).min(1, 'Select at least one student').optional(),
   meetingSettings: meetingSettingsSchema,
@@ -97,7 +106,7 @@ function formatIstRange(startsAt, endsAt) {
 }
 
 async function assertNoConflict(trainerId, startsAt, endsAt, ignoreId = null) {
-  const clash = await LiveClass.findOne({ trainer: trainerId, status: { $ne: 'cancelled' }, startsAt: { $lt: endsAt }, endsAt: { $gt: startsAt }, ...(ignoreId ? { _id: { $ne: ignoreId } } : {}) }).populate('course', 'title');
+  const clash = await LiveClass.findOne({ trainer: trainerId, isDeleted: { $ne: true }, status: { $ne: 'cancelled' }, startsAt: { $lt: endsAt }, endsAt: { $gt: startsAt }, ...(ignoreId ? { _id: { $ne: ignoreId } } : {}) }).populate('course', 'title');
   if (clash) throw new ApiError(409, `Schedule conflict with "${clash.title}" (${clash.course?.title}) at ${clash.startsAt.toISOString()}`);
 }
 
@@ -116,7 +125,7 @@ router.get('/trainer-students', requireRole('trainer'), asyncHandler(async (req,
 }));
 
 router.get('/', asyncHandler(async (req, res) => {
-  const f = {};
+  const f = { isDeleted: { $ne: true } };
   if (req.user.role === 'trainer') {
     const myCourseIds = (await Course.find(courseQueryForTrainer(req.user._id)).select('_id').lean()).map((c) => c._id);
     f.trainer = req.user._id;
@@ -153,6 +162,33 @@ router.get('/', asyncHandler(async (req, res) => {
       const a = attMap.get(String(c._id));
       return { ...c, myAttendance: a || null };
     });
+  } else {
+    const classIds = items.map((c) => c._id);
+    const attRecords = classIds.length
+      ? await Attendance.find({ liveClass: { $in: classIds } }).select('liveClass student status').lean()
+      : [];
+    const byClass = new Map();
+    for (const r of attRecords) {
+      const k = String(r.liveClass);
+      if (!byClass.has(k)) byClass.set(k, []);
+      byClass.get(k).push(r);
+    }
+    out = await Promise.all(
+      out.map(async (c) => {
+        const expectedIds = Array.isArray(c.selectedStudents)
+          ? c.selectedStudents.map((s) => String(s._id || s))
+          : await effectiveClassStudentIds(c);
+        const expectedSet = new Set(expectedIds);
+        const recs = (byClass.get(String(c._id)) || []).filter((r) => expectedSet.has(String(r.student)));
+        const present = recs.filter((r) => r.status === 'present').length;
+        const partial = recs.filter((r) => r.status === 'partial').length;
+        const absent = Math.max(0, expectedSet.size - present - partial);
+        return {
+          ...c,
+          attendanceSummary: { total: expectedSet.size, present, partial, absent },
+        };
+      })
+    );
   }
   res.json({ items: out, jitsiDomain: config.jaas.domain });
 }));
@@ -200,6 +236,7 @@ router.post('/', requireRole('trainer'), validate(createBody), asyncHandler(asyn
       },
     });
     created.push(c);
+    scheduleClassTimers(c);
   }
 
   const first = created[0];
@@ -221,7 +258,7 @@ router.post('/', requireRole('trainer'), validate(createBody), asyncHandler(asyn
 
 async function manageable(req) {
   const c = await LiveClass.findById(mustId(req.params.id));
-  if (!c) throw new ApiError(404, 'Live class not found');
+  if (!c || c.isDeleted) throw new ApiError(404, 'Live class not found');
   if (req.user.role === 'trainer') {
     if (String(c.trainer) !== String(req.user._id)) throw new ApiError(403, 'This class belongs to another trainer');
     await assertTrainerOwnsCourse(req.user._id, c.course);
@@ -233,6 +270,7 @@ async function manageable(req) {
 router.patch('/:id', requireRole('trainer', 'admin'), validate(patchBody), asyncHandler(async (req, res) => {
   const c = await manageable(req);
   if (c.status === 'cancelled') throw new ApiError(409, 'A cancelled class cannot be edited');
+  if (c.status === 'completed' || c.finalizedAt) throw new ApiError(409, 'A completed class cannot be edited');
   const b = req.body;
   const prevStartsAt = c.startsAt;
   const prevEndsAt = c.endsAt;
@@ -259,6 +297,7 @@ router.patch('/:id', requireRole('trainer', 'admin'), validate(patchBody), async
     endsAt,
   });
   await c.save();
+  scheduleClassTimers(c);
 
   if (b.editScope === 'series' && c.recurrence?.seriesId) {
     const futureFilter = {
@@ -340,29 +379,78 @@ router.patch('/:id', requireRole('trainer', 'admin'), validate(patchBody), async
   res.json({ liveClass: view(populated || c) });
 }));
 
-router.post('/:id/cancel', requireRole('trainer', 'admin'), asyncHandler(async (req, res) => {
+const cancelBody = z.object({
+  reason: z.string().trim().max(500).optional().default(''),
+}).optional().default({});
+
+router.post('/:id/cancel', requireRole('trainer', 'admin'), validate(cancelBody), asyncHandler(async (req, res) => {
   const c = await manageable(req);
+  if (c.status === 'cancelled') throw new ApiError(409, 'This class is already cancelled');
+  if (c.status === 'completed' || c.finalizedAt) throw new ApiError(409, 'Completed classes cannot be cancelled');
+  const now = new Date();
+  const reason = req.body?.reason || '';
   c.status = 'cancelled';
+  c.cancelledAt = now;
+  c.cancelledBy = req.user._id;
+  c.cancelledReason = reason;
   await c.save();
-  const students = await fanout(c, 'liveclass:changed', { type: 'cancelled' });
-  await notifyUsers([...students, ...(req.user.role === 'admin' ? [c.trainer] : [])], { title: 'Live class cancelled', body: c.title, type: 'live_class', link: '/student/live', sender: req.user._id });
-  await logActivity(req.user, 'live_cancel', { entity: 'liveClass', entityId: c._id, detail: c.title });
+  clearClassTimers(c._id);
+  await closeOpenSessionsForClass(c, now);
+  const students = await fanout(c, 'liveclass:changed', { type: 'cancelled', reason });
+  const body = reason ? `${c.title} — Reason: ${reason}` : c.title;
+  await notifyUsers([...students, ...(req.user.role === 'admin' ? [c.trainer] : [])], { title: 'Live class cancelled', body, type: 'live_class', link: '/student/live', sender: req.user._id });
+  await logActivity(req.user, 'live_cancel', { entity: 'liveClass', entityId: c._id, detail: reason ? `${c.title} (${reason})` : c.title });
   res.json({ liveClass: view(c) });
+}));
+
+router.post('/:id/end', requireRole('trainer', 'admin'), asyncHandler(async (req, res) => {
+  const c = await manageable(req);
+  if (c.status === 'cancelled') throw new ApiError(409, 'A cancelled class cannot be ended');
+  if (c.status === 'completed' || c.finalizedAt) {
+    return res.json({ liveClass: view(c), alreadyCompleted: true });
+  }
+  const result = await endAndFinalizeClass(c._id, new Date(), { manualEnd: true });
+  if (!result) throw new ApiError(409, 'Class could not be ended');
+  await logActivity(req.user, 'live_end', { entity: 'liveClass', entityId: c._id, detail: c.title });
+  res.json({ liveClass: view(result.liveClass), summary: result.summary });
+}));
+
+router.delete('/:id', requireRole('trainer', 'admin'), asyncHandler(async (req, res) => {
+  const c = await manageable(req);
+  const now = new Date();
+  if (c.status === 'live') {
+    await closeOpenSessionsForClass(c, now);
+  }
+  clearClassTimers(c._id);
+  c.isDeleted = true;
+  c.deletedAt = now;
+  c.deletedBy = req.user._id;
+  await c.save();
+  await fanout(c, 'liveclass:changed', { type: 'deleted' });
+  await logActivity(req.user, 'live_delete', { entity: 'liveClass', entityId: c._id, detail: c.title });
+  res.json({ ok: true, id: String(c._id) });
 }));
 
 router.post('/:id/start', requireRole('trainer'), asyncHandler(async (req, res) => {
   const c = await manageable(req);
   if (c.status === 'cancelled') throw new ApiError(409, 'This class was cancelled');
+  if (c.status === 'completed' || c.finalizedAt || new Date() >= new Date(c.endsAt)) {
+    throw new ApiError(409, 'This class has already ended');
+  }
   c.status = 'live';
   await c.save();
+  scheduleClassTimers(c);
   await fanout(c, 'liveclass:changed', { type: 'started' });
   res.json({ liveClass: view(c), jitsiDomain: config.jaas.domain });
 }));
 
 router.post('/:id/token', requireRole('trainer', 'student', 'admin'), asyncHandler(async (req, res) => {
   const c = await LiveClass.findById(mustId(req.params.id));
-  if (!c) throw new ApiError(404, 'Live class not found');
+  if (!c || c.isDeleted) throw new ApiError(404, 'Live class not found');
   if (c.status === 'cancelled') throw new ApiError(409, 'This class was cancelled');
+  if (c.status === 'completed' || c.finalizedAt || new Date() > new Date(c.endsAt)) {
+    throw new ApiError(403, 'This live class has already ended');
+  }
 
   if (req.user.role === 'student') {
     await assertStudentCanAccessLiveClass(req.user._id, c);
@@ -409,7 +497,7 @@ router.get('/:id', asyncHandler(async (req, res) => {
     q = q.populate('selectedStudents', 'name email avatar');
   }
   const c = await q;
-  if (!c) throw new ApiError(404, 'Live class not found');
+  if (!c || c.isDeleted) throw new ApiError(404, 'Live class not found');
   if (req.user.role === 'student') await assertStudentCanAccessLiveClass(req.user._id, c);
   if (req.user.role === 'trainer') {
     if (String(c.trainer._id) !== String(req.user._id)) throw new ApiError(403, 'Forbidden');

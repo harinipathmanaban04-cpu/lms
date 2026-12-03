@@ -173,7 +173,7 @@ function QuizRunner({ quizId, courseName, chapterName, videoTitle, onClose, onPa
           <div className={cx('rounded-2xl p-6 text-center border', result.passed ? 'bg-emerald-50 border-emerald-200' : 'bg-rose-50 border-rose-200')}>
             {result.passed ? <Trophy className="h-12 w-12 text-emerald-600 mx-auto" /> : <XCircle className="h-12 w-12 text-rose-500 mx-auto" />}
             <p className="text-3xl font-extrabold mt-2 text-[#142B38]">{result.result.correct}/{result.result.total}</p>
-            <p className={cx('font-semibold mt-1', result.passed ? 'text-emerald-700' : 'text-rose-700')}>{result.passed ? (result.unlockedNext ? `Well done! “${result.unlockedNext.title}” is now unlocked.` : 'Well done! You have completed the last lesson.') : `You need at least 4 of 5 correct to unlock the next video. Review the explanations and try again.`}</p>
+            <p className={cx('font-semibold mt-1', result.passed ? 'text-emerald-700' : 'text-rose-700')}>{result.passed ? (result.unlockedNext ? `Well done! “${result.unlockedNext.title}” is now unlocked.` : 'Well done! You have completed the last lesson.') : `You need at least ${attempt?.passRule || `${Math.ceil(result.result.total * 0.8)}/${result.result.total}`} correct to unlock the next video. Review the explanations and try again.`}</p>
           </div>
           <ul className="mt-5 space-y-3">{result.result.review.map((r, i) => (
             <li key={r.questionId} className="rounded-xl border border-[#DFECEB] bg-white p-3.5"><p className="text-sm font-semibold flex gap-2 text-[#142B38]">{r.isCorrect ? <CheckCircle2 className="h-5 w-5 text-emerald-500 shrink-0" /> : <XCircle className="h-5 w-5 text-rose-500 shrink-0" />}<span>{i + 1}. {r.text}</span></p>
@@ -199,7 +199,7 @@ export default function Learn() {
   const nav = useNavigate();
   const toast = useToast();
   const [quiz, setQuiz] = useState(false);
-  const course = useApi(() => api.get(`/student/courses/${courseId}`), [courseId], { events: ['video:published', 'assignment:changed', 'progress:update'] });
+  const course = useApi(() => api.get(`/student/courses/${courseId}`), [courseId], { events: ['video:published', 'video:deleted', 'assignment:changed', 'progress:update'] });
   const state = course.data;
   const target = useMemo(() => {
     if (!state) return null;
@@ -208,7 +208,7 @@ export default function Learn() {
     return v?._id || null;
   }, [state, videoId]);
   useEffect(() => { if (state && !videoId && target) nav(`/student/learn/${courseId}/${target}`, { replace: true }); }, [state, videoId, target, courseId, nav]);
-  const info = useApi(() => (videoId ? api.get(`/student/videos/${videoId}`) : Promise.resolve(null)), [videoId]);
+  const info = useApi(() => (videoId ? api.get(`/student/videos/${videoId}`) : Promise.resolve(null)), [videoId], { events: ['video:published', 'video:deleted', 'assignment:changed', 'quiz:published'] });
   const [watched, setWatched] = useState(false);
   useEffect(() => { setWatched(false); setQuiz(false); }, [videoId]);
   useSocketEvent('progress:update', () => { course.refresh(); });

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Plus, Pencil, XCircle, Users, Video, ExternalLink, Clock, CalendarDays, PlayCircle, LogOut, CheckCircle2, Search, CheckSquare, Square, Sliders, Repeat, UserCheck } from 'lucide-react';
+import { Plus, Pencil, XCircle, Trash2, Info, StopCircle, Users, Video, ExternalLink, Clock, CalendarDays, PlayCircle, LogOut, CheckCircle2, Search, CheckSquare, Square, Sliders, Repeat, UserCheck } from 'lucide-react';
 import { api, session } from '../../services/api.js';
 import { emitAck, getSocket } from '../../socket/socket.js';
 import { useApi, useSocketEvent } from '../../hooks/useApi.js';
@@ -98,34 +98,14 @@ export function JitsiRoom({ cls, domain, student, onClose }) {
         const activeTabUrl = tok.meetingUrl ? `${tok.meetingUrl}?jwt=${encodeURIComponent(tok.jwt)}` : cls.meetingLink;
         setTabUrl(activeTabUrl);
 
-        if (!(await markJoin())) { onClose(); return; }
-        await loadJitsi(tok.scriptUrl, activeDomain);
-        if (dead) return;
-        api_ = new window.JitsiMeetExternalAPI(activeDomain, {
-          roomName: activeRoom,
-          jwt: tok.jwt,
-          parentNode: box.current,
-          width: '100%',
-          height: '100%',
-          userInfo: { displayName: user.name, email: user.email },
-          configOverwrite: {
-            prejoinPageEnabled: Boolean(cls.meetingSettings?.prejoinPageEnabled),
-            disableDeepLinking: true,
-            subject: cls.title,
-            enableWelcomePage: false,
-            enableClosePage: false,
-            startWithAudioMuted: Boolean(cls.meetingSettings?.startWithAudioMuted),
-            startWithVideoMuted: Boolean(cls.meetingSettings?.startWithVideoMuted),
-          },
-          interfaceConfigOverwrite: {
-            SHOW_JITSI_WATERMARK: false,
-          },
+        api_.addListener('videoConferenceJoined', async () => {
+          setState('live');
+          const ok = await markJoin();
+          if (!ok) {
+            try { api_?.dispose(); } catch {}
+            onClose();
+          }
         });
-        const iframe = box.current?.querySelector('iframe');
-        if (iframe) {
-          iframe.setAttribute('allow', 'camera; microphone; display-capture; autoplay; clipboard-write; encrypted-media; fullscreen');
-        }
-        api_.addListener('videoConferenceJoined', () => setState('live'));
         api_.addListener('videoConferenceLeft', () => { markLeave(); onClose(); });
         api_.addListener('readyToClose', () => { markLeave(); onClose(); });
         setState('live');
@@ -139,8 +119,45 @@ export function JitsiRoom({ cls, domain, student, onClose }) {
     // after a dropped connection, the socket reconnects and we re-announce presence (server de-duplicates sessions)
     const s = getSocket();
     const re = () => { if (student && joined.current) emitAck('attendance:join', { liveClassId: cls._id }); };
+    const onClassChanged = (p) => {
+      if (String(p?.liveClassId) !== String(cls._id)) return;
+      if (['completed', 'cancelled', 'deleted'].includes(p?.type)) {
+        toast.info(
+          p.type === 'cancelled'
+            ? 'This live class was cancelled.'
+            : p.type === 'deleted'
+              ? 'This live class was removed.'
+              : 'This live class has ended.'
+        );
+        markLeave();
+        try { api_?.dispose(); } catch {}
+        onClose();
+      }
+    };
     s?.on('connect', re);
-    return () => { dead = true; s?.off('connect', re); try { api_?.dispose(); } catch { /* ignore */ } markLeave(); };
+    s?.on('liveclass:changed', onClassChanged);
+
+    let endTimer;
+    if (cls.endsAt) {
+      const msLeft = new Date(cls.endsAt).getTime() - Date.now();
+      if (msLeft > 0) {
+        endTimer = setTimeout(() => {
+          toast.info('Scheduled class end time reached. Closing classroom.');
+          markLeave();
+          try { api_?.dispose(); } catch {}
+          onClose();
+        }, msLeft + 500);
+      }
+    }
+
+    return () => {
+      dead = true;
+      clearTimeout(endTimer);
+      s?.off('connect', re);
+      s?.off('liveclass:changed', onClassChanged);
+      try { api_?.dispose(); } catch { /* ignore */ }
+      markLeave();
+    };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   return createPortal(
@@ -195,18 +212,30 @@ export function JitsiRoom({ cls, domain, student, onClose }) {
 
 /* ---------------------------------------------------------------- attendance */
 function AttendanceModal({ cls, onClose }) {
-  const { data, reload, refresh } = useApi(() => api.get(`/live/${cls._id}/attendance`), [cls._id], { events: ['attendance:update'] });
+  const { data, refresh } = useApi(() => api.get(`/live/${cls._id}/attendance`), [cls._id], { events: ['attendance:update', 'attendance:finalized'] });
   useEffect(() => { const t = setInterval(refresh, 15000); return () => clearInterval(t); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const rows = data?.rows || [];
   const c = (s) => rows.filter((r) => r.status === s).length;
+  const scheduledMin = Math.max(1, Math.round((new Date(cls.endsAt) - new Date(cls.startsAt)) / 60000));
   return (
-    <Modal open onClose={onClose} size="lg" title="Live attendance" subtitle={`${cls.title} · ${fmtDate(cls.startsAt)} ${fmtTime(cls.startsAt)}`} footer={<button className="btn-primary" onClick={onClose}>Close</button>}>
-      <div className="flex flex-wrap gap-2 mb-4"><Badge tone="green">{c('present')} present</Badge><Badge tone="amber">{c('partial')} partial</Badge><Badge tone="red">{c('absent')} absent</Badge><Badge tone="blue">{rows.filter((r) => r.inClass).length} in class now</Badge></div>
-      {!data ? <PageLoader /> : <div className="border border-ink-200 rounded-xl overflow-hidden"><DataTable rows={rows.map((r) => ({ ...r, _id: r.student._id }))} columns={[
+    <Modal open onClose={onClose} size="xl" title="Live attendance" subtitle={`${cls.title} · ${fmtDate(cls.startsAt)} · ${fmtTime(cls.startsAt)} – ${fmtTime(cls.endsAt)} IST (${scheduledMin} min)`} footer={<button className="btn-primary" onClick={onClose}>Close</button>}>
+      <div className="flex flex-wrap items-center gap-2 mb-4">
+        <Badge tone="teal">{rows.length} assigned</Badge>
+        <Badge tone="green">{c('present')} present</Badge>
+        <Badge tone="amber">{c('partial')} partial</Badge>
+        <Badge tone="red">{c('absent')} absent</Badge>
+        <Badge tone="blue">{rows.filter((r) => r.inClass).length} in class now</Badge>
+        {data?.liveClass?.finalizedAt && <Badge tone="green">Finalized</Badge>}
+      </div>
+      {!data ? <PageLoader /> : <div className="border border-ink-200 rounded-xl overflow-x-auto"><DataTable rows={rows.map((r) => ({ ...r, _id: r.student._id }))} columns={[
         { key: 's', label: 'Student', render: (r) => <div className="flex items-center gap-2.5"><Avatar user={r.student} size={30} /><span className="font-medium">{r.student.name}</span>{r.inClass && <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" title="In class" />}</div> },
-        { key: 'j', label: 'Joined', render: (r) => (r.joinedAt ? fmtTime(r.joinedAt) : '—') }, { key: 'l', label: 'Left', render: (r) => (r.inClass ? <Badge tone="green">In class</Badge> : r.leftAt ? fmtTime(r.leftAt) : '—') },
-        { key: 'd', label: 'Duration', render: (r) => humanSeconds(r.totalSeconds) }, { key: 'st', label: 'Status', render: (r) => <StatusBadge status={r.status} /> },
-      ]} empty={<EmptyState compact title="No students assigned to this course" />} /></div>}
+        { key: 'j', label: 'First Join (IST)', render: (r) => (r.joinedAt ? fmtTime(r.joinedAt) : 'Not Joined') },
+        { key: 'l', label: 'Last Leave (IST)', render: (r) => (r.inClass ? <Badge tone="green">In class</Badge> : r.leftAt ? fmtTime(r.leftAt) : 'Not Joined') },
+        { key: 'd', label: 'Attended / Scheduled', render: (r) => `${humanSeconds(r.totalSeconds)} / ${scheduledMin}m` },
+        { key: 'a', label: 'Attempts', render: (r) => r.joinAttempts ?? 0 },
+        { key: 'p', label: '%', render: (r) => <span className="font-semibold">{r.attendancePercentage ?? 0}%</span> },
+        { key: 'st', label: 'Status', render: (r) => <StatusBadge status={r.status} /> },
+      ]} empty={<EmptyState compact title="No students assigned to this class" />} /></div>}
     </Modal>
   );
 }
@@ -255,15 +284,16 @@ function SelectedStudentsModal({ cls, onClose }) {
 }
 
 /* ---------------------------------------------------------------- schedule / edit form */
+const istDatePartFmt = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' });
+const istTimePartFmt = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false });
+
 function toDatePart(val) {
   const d = new Date(val);
-  const pad = (n) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  return Number.isNaN(d.getTime()) ? '' : istDatePartFmt.format(d);
 }
 function toTimePart(val) {
   const d = new Date(val);
-  const pad = (n) => String(n).padStart(2, '0');
-  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return Number.isNaN(d.getTime()) ? '' : istTimePartFmt.format(d);
 }
 
 function ClassForm({ initial, courses, onClose, onSaved, isAdmin }) {
@@ -355,13 +385,13 @@ function ClassForm({ initial, courses, onClose, onSaved, isAdmin }) {
 
   const parsedTiming = useMemo(() => {
     if (!f.date || !f.startTime || !f.endTime) return { valid: false, durationMin: 0, error: 'Choose date, start time, and end time.' };
-    const start = new Date(`${f.date}T${f.startTime}`);
-    let end = new Date(`${f.date}T${f.endTime}`);
+    const start = new Date(`${f.date}T${f.startTime}:00+05:30`);
+    const end = new Date(`${f.date}T${f.endTime}:00+05:30`);
     if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
       return { valid: false, durationMin: 0, error: 'Enter a valid date and time.' };
     }
     const durationMin = Math.round((end.getTime() - start.getTime()) / 60000);
-    if (durationMin < 10) return { valid: false, durationMin, error: 'End time must be at least 10 minutes after start time.' };
+    if (durationMin < 1) return { valid: false, durationMin, error: 'End time must be at least 1 minute after start time.' };
     if (durationMin > 480) return { valid: false, durationMin, error: 'Class duration cannot exceed 8 hours (480 minutes).' };
     return { valid: true, start, end, durationMin, error: '' };
   }, [f.date, f.startTime, f.endTime]);
@@ -628,6 +658,127 @@ function ClassForm({ initial, courses, onClose, onSaved, isAdmin }) {
   );
 }
 
+/* ---------------------------------------------------------------- cancel & details modals */
+function CancelClassModal({ cls, onClose, onCancelled }) {
+  const toast = useToast();
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const submit = async () => {
+    setBusy(true);
+    try {
+      await api.post(`/live/${cls._id}/cancel`, { reason: reason.trim() });
+      toast.success('Class cancelled');
+      onCancelled();
+      onClose();
+    } catch (e) {
+      toast.error(e.message || 'Could not cancel class');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal
+      open
+      onClose={busy ? undefined : onClose}
+      title={`Cancel "${cls.title}"?`}
+      subtitle={`${fmtDate(cls.startsAt)} · ${fmtTime(cls.startsAt)} – ${fmtTime(cls.endsAt)} IST`}
+      footer={
+        <>
+          <button type="button" className="btn-ghost" disabled={busy} onClick={onClose}>Keep Class</button>
+          <button type="button" className="btn-danger" disabled={busy} onClick={submit}>
+            {busy && <Spinner className="h-4 w-4 !text-white" />}Confirm Cancel
+          </button>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        <p className="text-sm text-[#647681]">
+          All assigned students will be notified and prevented from joining. Historical attendance records will be preserved.
+        </p>
+        <Field label="Cancellation reason (optional)">
+          <textarea
+            className="input min-h-[80px]"
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            placeholder="e.g. Rescheduled to tomorrow due to trainer unavailability"
+            disabled={busy}
+            maxLength={500}
+          />
+        </Field>
+      </div>
+    </Modal>
+  );
+}
+
+function ClassDetailsModal({ cls, role, onClose, onOpenAttendance }) {
+  const durationMin = Math.max(1, Math.round((new Date(cls.endsAt) - new Date(cls.startsAt)) / 60000));
+  const summary = cls.attendanceSummary;
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      size="md"
+      title={cls.title}
+      subtitle={`${cls.course?.title || 'Course'} · ${fmtDate(cls.startsAt)}`}
+      footer={
+        <>
+          {role !== 'student' && cls.status !== 'cancelled' && (
+            <button type="button" className="btn-soft" onClick={() => { onClose(); onOpenAttendance(cls); }}>
+              <Users className="h-4 w-4" /> View Attendance
+            </button>
+          )}
+          <button type="button" className="btn-primary" onClick={onClose}>Close</button>
+        </>
+      }
+    >
+      <div className="space-y-4 text-sm">
+        <div className="flex items-center justify-between">
+          <span className="text-[#647681]">Status</span>
+          <StatusBadge status={cls.status} label={cls.status === 'scheduled' ? 'Upcoming' : undefined} />
+        </div>
+        <div className="grid grid-cols-2 gap-3 p-3.5 rounded-xl bg-[#F7FCFC] border border-[#DCEBEA] text-xs">
+          <div>
+            <p className="text-[#647681]">Date (IST)</p>
+            <p className="font-semibold text-[#142C3A] mt-0.5">{fmtDate(cls.startsAt)}</p>
+          </div>
+          <div>
+            <p className="text-[#647681]">Time (IST)</p>
+            <p className="font-semibold text-[#142C3A] mt-0.5">{fmtTime(cls.startsAt)} – {fmtTime(cls.endsAt)}</p>
+          </div>
+          <div>
+            <p className="text-[#647681]">Duration</p>
+            <p className="font-semibold text-[#142C3A] mt-0.5">{durationMin} min</p>
+          </div>
+          <div>
+            <p className="text-[#647681]">Trainer</p>
+            <p className="font-semibold text-[#142C3A] mt-0.5">{cls.trainer?.name || 'Trainer'}</p>
+          </div>
+        </div>
+        {cls.description && (
+          <div>
+            <p className="text-xs font-semibold text-[#647681] mb-1">Description</p>
+            <p className="text-xs text-[#142C3A] leading-relaxed">{cls.description}</p>
+          </div>
+        )}
+        {cls.status === 'cancelled' && (
+          <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800">
+            <p className="font-bold">Class Cancelled</p>
+            {cls.cancelledReason && <p className="mt-1">Reason: {cls.cancelledReason}</p>}
+          </div>
+        )}
+        {role !== 'student' && summary && cls.status === 'completed' && (
+          <div className="p-3 rounded-xl bg-emerald-50/60 border border-emerald-200 text-xs text-[#142C3A]">
+            <p className="font-bold mb-1">Attendance Summary</p>
+            <p>Present: <b>{summary.present}</b> | Partial: <b>{summary.partial}</b> | Absent: <b>{summary.absent}</b> (Total: {summary.total})</p>
+          </div>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
 /* ---------------------------------------------------------------- page */
 export default function LiveClasses({ role }) {
   const toast = useToast();
@@ -636,9 +787,11 @@ export default function LiveClasses({ role }) {
   const [form, setForm] = useState(null);
   const [att, setAtt] = useState(null);
   const [viewStudents, setViewStudents] = useState(null);
+  const [cancelTarget, setCancelTarget] = useState(null);
+  const [detailsTarget, setDetailsTarget] = useState(null);
   const [room, setRoom] = useState(null);
   const [filters, setFilters] = useState({ course: '', trainer: '' });
-  const { data, loading, error, reload } = useApi(() => api.get('/live', { course: filters.course, trainer: filters.trainer, order: tab === 'past' ? 'desc' : 'asc' }), [filters.course, filters.trainer, tab], { events: ['liveclass:changed', 'attendance:update'] });
+  const { data, loading, error, reload } = useApi(() => api.get('/live', { course: filters.course, trainer: filters.trainer, order: tab === 'past' ? 'desc' : 'asc' }), [filters.course, filters.trainer, tab], { events: ['liveclass:changed', 'attendance:update', 'attendance:finalized'] });
   const courses = useApi(() => (role === 'trainer' ? api.get('/trainer/courses') : role === 'admin' ? api.get('/admin/courses') : Promise.resolve({ items: [] })), []);
   const trainers = useApi(() => (role === 'admin' ? api.get('/admin/trainers') : Promise.resolve({ items: [] })), []);
   const [tick, setTick] = useState(0);
@@ -651,7 +804,37 @@ export default function LiveClasses({ role }) {
   const shown = tab === 'upcoming' ? upcoming : past;
   if (error && !data) return <ErrorState message={error} onRetry={reload} />;
 
-  const cancel = async (c) => { if (!(await confirm({ title: `Cancel "${c.title}"?`, message: 'All assigned students will be notified.', confirmLabel: 'Cancel class' }))) return; try { await api.post(`/live/${c._id}/cancel`); toast.success('Class cancelled'); reload(); } catch (e) { toast.error(e.message); } };
+  const cancel = (c) => setCancelTarget(c);
+  const deleteClass = async (c) => {
+    if (!(await confirm({
+      title: `Delete "${c.title}"?`,
+      message: `Scheduled for ${fmtDate(c.startsAt)} · ${fmtTime(c.startsAt)} – ${fmtTime(c.endsAt)} IST.\n\nThis will remove the class from all active portals and clean up scheduling jobs.`,
+      confirmLabel: 'Delete class',
+      tone: 'danger',
+    }))) return;
+    try {
+      await api.del(`/live/${c._id}`);
+      toast.success('Class deleted');
+      reload();
+    } catch (e) {
+      toast.error(e.message || 'Could not delete class');
+    }
+  };
+  const endClass = async (c) => {
+    if (!(await confirm({
+      title: `End "${c.title}" now?`,
+      message: 'Active participants will be disconnected and attendance will be finalized immediately.',
+      confirmLabel: 'End class',
+      tone: 'danger',
+    }))) return;
+    try {
+      await api.post(`/live/${c._id}/end`);
+      toast.success('Class ended and attendance finalized');
+      reload();
+    } catch (e) {
+      toast.error(e.message || 'Could not end class');
+    }
+  };
   const start = async (c) => { try { const r = await api.post(`/live/${c._id}/start`); setRoom({ cls: c, domain: r.jitsiDomain }); reload(); } catch (e) { toast.error(e.message); } };
   const title = role === 'admin' ? 'Timetable' : 'Live classes';
 
@@ -768,7 +951,7 @@ export default function LiveClasses({ role }) {
                       )}
                     </div>
                     <div className="shrink-0">
-                      <StatusBadge status={c.status} />
+                      <StatusBadge status={c.status} label={c.status === 'scheduled' ? 'Upcoming' : undefined} />
                     </div>
                   </div>
 
@@ -824,38 +1007,48 @@ export default function LiveClasses({ role }) {
                     </div>
                   )}
 
-                  {/* 2x2 Specs Grid with Divider (matching reference quiz cards) */}
+                  {/* 2x2 Specs Grid with Divider */}
                   <div className="grid grid-cols-2 gap-x-4 gap-y-2 text-xs text-[#647681] pt-3 border-t border-[#DCEBEA]">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
                       <span className="text-[#526B78]">Time:</span>
-                      <b className="text-[#142C3A] font-semibold">{fmtTime(c.startsAt)}</b>
+                      <b className="text-[#142C3A] font-semibold truncate">{fmtTime(c.startsAt)} – {fmtTime(c.endsAt)}</b>
                     </div>
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
                       <span className="text-[#526B78]">Duration:</span>
-                      <b className="text-[#142C3A] font-semibold">{Math.round((new Date(c.endsAt) - new Date(c.startsAt)) / 60000)} min</b>
+                      <b className="text-[#142C3A] font-semibold">{Math.max(1, Math.round((new Date(c.endsAt) - new Date(c.startsAt)) / 60000))} min</b>
                     </div>
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
                       <span className="text-[#526B78]">Date:</span>
                       <b className="text-[#142C3A] font-semibold truncate max-w-[130px]" title={fmtDate(c.startsAt, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}>
                         {fmtDate(c.startsAt, { day: 'numeric', month: 'short', year: 'numeric' })}
                       </b>
                     </div>
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
                       <span className="text-[#526B78]">Platform:</span>
                       <b className="text-[#142C3A] font-semibold truncate max-w-[130px]">
                         {c.meetingLink && !c.meetingLink.includes('8x8.vc') && !c.meetingLink.includes('meet.jit.si') ? 'External Link' : 'JaaS (8x8.vc)'}
                       </b>
                     </div>
                   </div>
+
+                  {role !== 'student' && c.status === 'completed' && c.attendanceSummary && (
+                    <div className="mt-3 px-3 py-2 rounded-xl bg-[#F1FAF9] border border-[#DCEBEA] text-xs font-medium text-[#142C3A] flex flex-wrap items-center justify-between gap-2">
+                      <span>
+                        Present: <b className="text-emerald-700">{c.attendanceSummary.present}</b>
+                        {' | '}Partial: <b className="text-amber-700">{c.attendanceSummary.partial}</b>
+                        {' | '}Absent: <b className="text-rose-700">{c.attendanceSummary.absent}</b>
+                      </span>
+                    </div>
+                  )}
                 </div>
 
-                {/* Bottom Footer Row with Divider (matching reference quiz cards) */}
+                {/* Bottom Footer Row with Divider */}
                 <div className="mt-4 pt-3.5 border-t border-[#DCEBEA] flex flex-wrap items-center justify-between gap-3">
                   <div className="text-xs text-[#647681] font-medium">
                     {role === 'student' && c.myAttendance ? (
                       <span className="flex items-center gap-1.5 text-xs text-emerald-700 font-semibold">
                         <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                        <span>Attendance: <b className="capitalize">{c.myAttendance.status}</b> · {humanSeconds(c.myAttendance.totalSeconds)}</span>
+                        <span>Attendance: <b className="capitalize">{c.myAttendance.status}</b> ({c.myAttendance.attendancePercentage ?? 0}%) · {humanSeconds(c.myAttendance.totalSeconds)}</span>
                         {c.myAttendance.inClass && <Badge tone="blue" className="ml-1.5">In class</Badge>}
                       </span>
                     ) : c.status === 'live' ? (
@@ -869,7 +1062,9 @@ export default function LiveClasses({ role }) {
                         Completed on {fmtDate(c.startsAt)}
                       </span>
                     ) : c.status === 'cancelled' ? (
-                      <span className="text-xs text-rose-600 font-medium">Class cancelled</span>
+                      <span className="text-xs text-rose-600 font-medium">
+                        Class cancelled{c.cancelledReason ? `: ${c.cancelledReason}` : ''}
+                      </span>
                     ) : (
                       <span className="flex items-center gap-1.5 text-xs text-[#526B78]">
                         <Clock className="h-3.5 w-3.5 text-[#078F91]" />
@@ -878,7 +1073,7 @@ export default function LiveClasses({ role }) {
                     )}
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     {role === 'student' && c.status !== 'cancelled' && c.status !== 'completed' && (
                       c.canJoin || c.status === 'live' ? (
                         <button
@@ -905,24 +1100,49 @@ export default function LiveClasses({ role }) {
                       </button>
                     )}
 
-                    {role !== 'student' && c.status !== 'cancelled' && (
+                    {role !== 'student' && ['live', 'completed'].includes(c.status) && (
                       <button className="btn-quick btn-sm flex items-center gap-1.5" onClick={() => setAtt(c)}>
                         <Users className="h-3.5 w-3.5" /> Attendance
                       </button>
                     )}
 
-                    {role !== 'student' && ['scheduled', 'live'].includes(c.status) && (
+                    {role !== 'student' && c.status === 'scheduled' && (
                       <>
                         <button className="btn-ghost btn-sm flex items-center gap-1" onClick={() => setForm(c)}>
                           <Pencil className="h-3.5 w-3.5" /> Edit
                         </button>
-                        <button className="btn-danger btn-sm flex items-center gap-1" onClick={() => cancel(c)}>
+                        <button className="btn-ghost btn-sm text-amber-700 hover:!bg-amber-50 flex items-center gap-1" onClick={() => cancel(c)}>
+                          <XCircle className="h-3.5 w-3.5" /> Cancel
+                        </button>
+                        <button className="btn-danger btn-sm flex items-center gap-1" onClick={() => deleteClass(c)}>
+                          <Trash2 className="h-3.5 w-3.5" /> Delete
+                        </button>
+                      </>
+                    )}
+
+                    {role !== 'student' && c.status === 'live' && (
+                      <>
+                        <button className="btn-danger btn-sm flex items-center gap-1" onClick={() => endClass(c)}>
+                          <StopCircle className="h-3.5 w-3.5" /> End Class
+                        </button>
+                        <button className="btn-ghost btn-sm text-amber-700 hover:!bg-amber-50 flex items-center gap-1" onClick={() => cancel(c)}>
                           <XCircle className="h-3.5 w-3.5" /> Cancel
                         </button>
                       </>
                     )}
 
-                    {role === 'admin' && c.status !== 'cancelled' && (
+                    {role !== 'student' && ['completed', 'cancelled'].includes(c.status) && (
+                      <>
+                        <button className="btn-ghost btn-sm flex items-center gap-1" onClick={() => setDetailsTarget(c)}>
+                          <Info className="h-3.5 w-3.5" /> View Details
+                        </button>
+                        <button className="btn-danger btn-sm flex items-center gap-1" onClick={() => deleteClass(c)}>
+                          <Trash2 className="h-3.5 w-3.5" /> Delete
+                        </button>
+                      </>
+                    )}
+
+                    {role === 'admin' && ['scheduled', 'live'].includes(c.status) && (
                       <a className="btn-ghost btn-sm flex items-center gap-1" href={c.meetingLink} target="_blank" rel="noreferrer">
                         <ExternalLink className="h-3.5 w-3.5" /> Link
                       </a>
@@ -937,6 +1157,8 @@ export default function LiveClasses({ role }) {
       {form && <ClassForm initial={form._id ? form : null} courses={courses.data?.items || []} isAdmin={role === 'admin'} onClose={() => setForm(null)} onSaved={reload} />}
       {att && <AttendanceModal cls={att} onClose={() => setAtt(null)} />}
       {viewStudents && <SelectedStudentsModal cls={viewStudents} onClose={() => setViewStudents(null)} />}
+      {cancelTarget && <CancelClassModal cls={cancelTarget} onClose={() => setCancelTarget(null)} onCancelled={reload} />}
+      {detailsTarget && <ClassDetailsModal cls={detailsTarget} role={role} onClose={() => setDetailsTarget(null)} onOpenAttendance={(c) => setAtt(c)} />}
       {room && <JitsiRoom cls={room.cls} domain={room.domain} student={room.student} onClose={() => { setRoom(null); reload(); }} />}
     </>
   );

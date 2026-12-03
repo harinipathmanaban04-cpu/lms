@@ -6,8 +6,8 @@ import { Video, VideoProgress, Quiz, QuizAttempt, StudyMaterial, Certificate, As
 import { LiveClass, Notification } from '../models/Comms.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
 import { asyncHandler, validate, ApiError, mustId, round } from '../utils/http.js';
-import { courseIdsOfStudent, assertStudentHasCourse, trainerOfStudent, studentLiveClassFilter } from '../services/access.js';
-import { studentCourseState, assertStudentCanUseVideo, recordHeartbeat, startAttempt, submitAttempt, attemptResult } from '../services/learning.js';
+import { courseIdsOfStudent, assertStudentHasCourse, trainerOfStudent, studentLiveClassFilter, isStudentAssignedToVideo } from '../services/access.js';
+import { studentCourseState, assertStudentCanUseVideo, recordHeartbeat, startAttempt, submitAttempt, attemptResult, videoQuizPassMarks } from '../services/learning.js';
 import { studentMetrics } from '../services/metrics.js';
 import { isOnline } from '../sockets/index.js';
 import { config } from '../config/env.js';
@@ -29,7 +29,7 @@ router.get('/dashboard', asyncHandler(async (req, res) => {
   const trainer = t ? await User.findById(t.trainerId).select('name email phone avatar') : null;
   const cIds = courses.map((c) => c._id);
   const [upcoming, notifications, materials, weekly, certs] = await Promise.all([
-    LiveClass.find({ course: { $in: cIds }, ...studentLiveClassFilter(sid), status: { $in: ['scheduled', 'live'] }, endsAt: { $gte: new Date() } }).populate('course', 'title').populate('trainer', 'name').sort({ startsAt: 1 }).limit(4).lean(),
+    LiveClass.find({ course: { $in: cIds }, isDeleted: { $ne: true }, ...studentLiveClassFilter(sid), status: { $in: ['scheduled', 'live'] }, endsAt: { $gte: new Date() } }).populate('course', 'title').populate('trainer', 'name').sort({ startsAt: 1 }).limit(4).lean(),
     Notification.find({ recipient: sid }).sort({ createdAt: -1 }).limit(5).lean(),
     StudyMaterial.find({ course: { $in: cIds } }).populate('course', 'title').sort({ createdAt: -1 }).limit(4).select('title type course createdAt').lean(),
     QuizAttempt.find({ student: sid, kind: 'weekly', status: 'submitted' }).populate('quiz', 'title week').sort({ submittedAt: -1 }).limit(6).lean(),
@@ -92,14 +92,21 @@ router.get('/quizzes', asyncHandler(async (req, res) => {
       { assignedStudents: sid },
     ],
   })
-    .populate('video', 'title chapterTitle sequence')
+    .populate('video', 'title chapterTitle sequence assignedStudents status')
     .populate('trainer', 'name avatar')
     .lean();
-  const attempts = await QuizAttempt.find({ student: sid, quiz: { $in: quizzes.map((q) => q._id) } }).sort({ attemptNo: 1 }).lean();
+  const visibleQuizzes = quizzes.filter((q) => {
+    if (q.kind === 'video') {
+      if (!q.video || q.video.status !== 'published') return false;
+      return isStudentAssignedToVideo(q.video, sid);
+    }
+    return true;
+  });
+  const attempts = await QuizAttempt.find({ student: sid, quiz: { $in: visibleQuizzes.map((q) => q._id) } }).sort({ attemptNo: 1 }).lean();
   const states = new Map();
   for (const c of cIds) states.set(c, await studentCourseState(sid, c));
   const now = new Date();
-  const items = quizzes.map((q) => {
+  const items = visibleQuizzes.map((q) => {
     const mine = attempts.filter((a) => String(a.quiz) === String(q._id));
     const done = mine.filter((a) => a.status === 'submitted');
     const best = done.length ? done.reduce((b, a) => (a.percentage > b.percentage ? a : b)) : null;
@@ -117,7 +124,7 @@ router.get('/quizzes', asyncHandler(async (req, res) => {
       course: crs ? { _id: crs._id, title: crs.title } : null,
       trainer: q.trainer || crs?.trainer || null,
       video: q.video ? { _id: q.video._id, title: q.video.title, chapterTitle: q.video.chapterTitle } : null,
-      questionCount: q.questions.length, durationMin: q.durationMin, maxMarks: q.kind === 'video' ? q.questions.length : q.maxMarks, passMarks: q.kind === 'video' ? config.passMarkVideoQuiz : q.passMarks, availableFrom: q.availableFrom, availableTo: q.availableTo, status,
+      questionCount: q.questions.length, durationMin: q.durationMin, maxMarks: q.kind === 'video' ? q.questions.length : q.maxMarks, passMarks: q.kind === 'video' ? videoQuizPassMarks(q) : q.passMarks, availableFrom: q.availableFrom, availableTo: q.availableTo, status,
       attemptsUsed: done.length, maxAttempts: q.maxAttempts, bestMarks: best?.marks ?? null, bestPassed: best?.passed ?? null,
       attempts: done.map((a) => ({ _id: a._id, attemptNo: a.attemptNo, marks: a.marks, maxMarks: a.maxMarks, correct: a.correct, incorrect: a.incorrect, attempted: a.attempted, percentage: a.percentage, passed: a.passed, submittedAt: a.submittedAt })),
       inProgressAttemptId: mine.find((a) => a.status === 'in_progress')?._id || null,

@@ -26,9 +26,18 @@ const liveClassSchema = new Schema(
       seriesId: { type: String, index: true, default: '' },
     },
     status: { type: String, enum: ['scheduled', 'live', 'completed', 'cancelled'], default: 'scheduled' },
+    endedAt: { type: Date, default: null },
+    cancelledAt: { type: Date, default: null },
+    cancelledBy: ref('User', { default: null }),
+    cancelledReason: { type: String, default: '', maxlength: 500 },
+    finalizedAt: { type: Date, default: null },
+    isDeleted: { type: Boolean, default: false, index: true },
+    deletedAt: { type: Date, default: null },
+    deletedBy: ref('User', { default: null }),
   },
   { timestamps: true }
 );
+liveClassSchema.index({ isDeleted: 1, status: 1, startsAt: 1, endsAt: 1 });
 export const LiveClass = mongoose.model('LiveClass', liveClassSchema);
 
 const attendanceSchema = new Schema(
@@ -36,6 +45,8 @@ const attendanceSchema = new Schema(
     liveClass: ref('LiveClass', { required: true, index: true }),
     student: ref('User', { required: true, index: true }),
     course: ref('Course', { index: true }),
+    scheduledStartAt: { type: Date, default: null },
+    scheduledEndAt: { type: Date, default: null },
     sessions: [
       {
         sessionId: { type: String, default: () => crypto.randomUUID() },
@@ -46,10 +57,15 @@ const attendanceSchema = new Schema(
         _id: false,
       },
     ],
+    firstJoinedAt: { type: Date, default: null },
+    lastLeftAt: { type: Date, default: null },
+    joinAttempts: { type: Number, default: 0 },
     totalSeconds: { type: Number, default: 0 },
+    attendancePercentage: { type: Number, default: 0 },
     status: { type: String, enum: ['present', 'partial', 'absent'], default: 'absent' },
     inClass: { type: Boolean, default: false },
     lastActiveAt: { type: Date, default: null },
+    finalizedAt: { type: Date, default: null },
   },
   { timestamps: true }
 );
