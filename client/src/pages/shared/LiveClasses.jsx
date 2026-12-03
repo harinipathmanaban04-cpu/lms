@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Plus, Pencil, XCircle, Trash2, Info, StopCircle, Users, Video, ExternalLink, Clock, CalendarDays, PlayCircle, LogOut, CheckCircle2, Search, CheckSquare, Square, Sliders, Repeat, UserCheck } from 'lucide-react';
-import { api, session } from '../../services/api.js';
+import { api, API_BASE, session } from '../../services/api.js';
 import { emitAck, getSocket } from '../../socket/socket.js';
 import { useApi, useSocketEvent } from '../../hooks/useApi.js';
 import { useAuth } from '../../context/AuthContext.jsx';
@@ -71,9 +71,22 @@ export function JitsiRoom({ cls, domain, student, onClose }) {
   const markJoin = async () => {
     if (!student) return true;
     const r = await emitAck('attendance:join', { liveClassId: cls._id });
-    if (!r.ok) { toast.error(r.message); return false; }
-    joined.current = true;
-    return true;
+    if (r.ok) {
+      joined.current = true;
+      return true;
+    }
+    if (r.notConnected || r.timedOut) {
+      try {
+        await api.post(`/live/${cls._id}/join`, {}, { silent: true });
+        joined.current = true;
+        return true;
+      } catch (e) {
+        toast.error(e.message || 'Could not record attendance');
+        return false;
+      }
+    }
+    toast.error(r.message);
+    return false;
   };
   const markLeave = () => {
     if (student && joined.current) {
@@ -82,7 +95,7 @@ export function JitsiRoom({ cls, domain, student, onClose }) {
       try {
         const token = session.token;
         if (token) {
-          fetch(`${import.meta.env.VITE_API_URL || ''}/api/live/${cls._id}/leave`, {
+          fetch(`${API_BASE}/api/live/${cls._id}/leave`, {
             method: 'POST',
             keepalive: true,
             headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
@@ -100,9 +113,12 @@ export function JitsiRoom({ cls, domain, student, onClose }) {
 
   useEffect(() => {
     if (!student) return;
-    const hb = setInterval(() => {
+    const hb = setInterval(async () => {
       if (joined.current) {
-        emitAck('attendance:heartbeat', { liveClassId: cls._id });
+        const r = await emitAck('attendance:heartbeat', { liveClassId: cls._id });
+        if (!r.ok && (r.notConnected || r.timedOut)) {
+          api.post(`/live/${cls._id}/heartbeat`, {}, { silent: true }).catch(() => {});
+        }
       }
     }, 15000);
     return () => clearInterval(hb);
@@ -348,8 +364,31 @@ export function JitsiRoom({ cls, domain, student, onClose }) {
 
 /* ---------------------------------------------------------------- attendance */
 function AttendanceModal({ cls, onClose }) {
-  const { data, refresh } = useApi(() => api.get(`/live/${cls._id}/attendance`), [cls._id], { events: ['attendance:update', 'attendance:finalized'] });
-  useEffect(() => { const t = setInterval(refresh, 15000); return () => clearInterval(t); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const { data, setData, refresh } = useApi(() => api.get(`/live/${cls._id}/attendance`), [cls._id], { events: ['attendance:update', 'attendance:finalized'] });
+  useSocketEvent('attendance:update', (p) => {
+    if (String(p?.liveClassId) !== String(cls._id)) return;
+    setData((prev) => {
+      if (!prev?.rows) return prev;
+      return {
+        ...prev,
+        rows: prev.rows.map((r) =>
+          String(r.student?._id) === String(p.studentId)
+            ? {
+                ...r,
+                status: p.status ?? r.status,
+                totalSeconds: p.totalSeconds ?? r.totalSeconds,
+                attendancePercentage: p.attendancePercentage ?? r.attendancePercentage,
+                joinAttempts: p.joinAttempts ?? r.joinAttempts,
+                joinedAt: p.joinedAt ?? r.joinedAt,
+                leftAt: p.inClass ? null : (p.leftAt ?? r.leftAt),
+                inClass: Boolean(p.inClass),
+              }
+            : r
+        ),
+      };
+    });
+  });
+  useEffect(() => { const t = setInterval(refresh, 5000); return () => clearInterval(t); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const rows = data?.rows || [];
   const c = (s) => rows.filter((r) => r.status === s).length;
   const scheduledMin = Math.max(1, Math.round((new Date(cls.endsAt) - new Date(cls.startsAt)) / 60000));
@@ -364,12 +403,12 @@ function AttendanceModal({ cls, onClose }) {
         {data?.liveClass?.finalizedAt && <Badge tone="green">Finalized</Badge>}
       </div>
       {!data ? <PageLoader /> : <div className="border border-ink-200 rounded-xl overflow-x-auto"><DataTable rows={rows.map((r) => ({ ...r, _id: r.student._id }))} columns={[
-        { key: 's', label: 'Student', render: (r) => <div className="flex items-center gap-2.5"><Avatar user={r.student} size={30} /><span className="font-medium">{r.student.name}</span>{r.inClass && <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" title="In class" />}</div> },
-        { key: 'j', label: 'First Join (IST)', render: (r) => (r.joinedAt ? fmtTime(r.joinedAt) : 'Not Joined') },
-        { key: 'l', label: 'Last Leave (IST)', render: (r) => (r.inClass ? <Badge tone="green">In class</Badge> : r.leftAt ? fmtTime(r.leftAt) : 'Not Joined') },
-        { key: 'd', label: 'Attended / Scheduled', render: (r) => `${humanSeconds(r.totalSeconds)} / ${scheduledMin}m` },
-        { key: 'a', label: 'Attempts', render: (r) => r.joinAttempts ?? 0 },
-        { key: 'p', label: '%', render: (r) => <span className="font-semibold">{r.attendancePercentage ?? 0}%</span> },
+        { key: 's', label: 'Student', render: (r) => <div className="flex items-center gap-2 min-w-[130px]"><Avatar user={r.student} size={26} /><span className="font-medium text-xs truncate">{r.student.name}</span>{r.inClass && <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse shrink-0" title="In class" />}</div> },
+        { key: 'j', label: 'First Join (IST)', render: (r) => <span className="text-xs whitespace-nowrap">{r.joinedAt ? fmtTime(r.joinedAt) : 'Not Joined'}</span> },
+        { key: 'l', label: 'Last Leave (IST)', render: (r) => (r.inClass ? <Badge tone="green">In class</Badge> : <span className="text-xs whitespace-nowrap">{r.leftAt ? fmtTime(r.leftAt) : 'Not Joined'}</span>) },
+        { key: 'd', label: 'Attended / Sched.', render: (r) => <span className="text-xs whitespace-nowrap">{humanSeconds(r.totalSeconds)} / {scheduledMin}m</span> },
+        { key: 'a', label: 'Attempts', render: (r) => <span className="text-xs font-medium">{r.joinAttempts ?? 0}</span> },
+        { key: 'p', label: '%', render: (r) => <span className="text-xs font-semibold">{r.attendancePercentage ?? 0}%</span> },
         { key: 'st', label: 'Status', render: (r) => <StatusBadge status={r.status} /> },
       ]} empty={<EmptyState compact title="No students assigned to this class" />} /></div>}
     </Modal>

@@ -168,6 +168,9 @@ async function broadcast(lc, att, student, kind) {
     status: att.status,
     totalSeconds: att.totalSeconds,
     attendancePercentage: att.attendancePercentage ?? 0,
+    joinAttempts: att.joinAttempts ?? (att.sessions?.length || 0),
+    joinedAt: att.firstJoinedAt || att.sessions?.[0]?.joinedAt || null,
+    leftAt: att.inClass ? null : (att.lastLeftAt || att.sessions?.[att.sessions.length - 1]?.leftAt || null),
     inClass: Boolean(att.inClass),
     at: new Date(),
   };
@@ -322,14 +325,11 @@ export async function heartbeatClass(student, liveClassId, at = new Date()) {
     open.lastHeartbeatAt = at;
   }
 
-  const prevStatus = att.status;
   recompute(att, lc, at, false);
   att.inClass = true;
   await att.save();
 
-  if (att.status !== prevStatus) {
-    await broadcast(lc, att, student, 'heartbeat');
-  }
+  await broadcast(lc, att, student, 'heartbeat');
 
   return { ok: true, status: att.status, totalSeconds: att.totalSeconds, attendancePercentage: att.attendancePercentage, inClass: true };
 }
