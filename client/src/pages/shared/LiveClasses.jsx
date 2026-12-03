@@ -9,6 +9,7 @@ import { useToast } from '../../context/ToastContext.jsx';
 import { PageHeader, Modal, Field, Select, StatusBadge, Badge, EmptyState, PageLoader, ErrorState, Tabs, Avatar, AvatarStack, DataTable, useConfirm, useAction, Spinner, cx } from '../../components/ui.jsx';
 import CommonStudentSelector from '../../components/CommonStudentSelector.jsx';
 import { fmtDate, fmtTime, humanSeconds } from '../../utils/format.js';
+import { MEETING_PHASE } from '../../utils/jitsiLifecycle.js';
 
 /* ---------------------------------------------------------------- JaaS (8x8.vc) Meet embed */
 const jitsiScriptPromises = new Map();
@@ -78,17 +79,6 @@ function loadJitsi(scriptUrl, domain, timeoutMs = 15000) {
   jitsiScriptPromises.set(src, promise);
   return promise;
 }
-
-const MEETING_PHASE = {
-  IDLE: 'IDLE',
-  INITIALIZING: 'INITIALIZING',
-  READY: 'READY',
-  JOINED: 'JOINED',
-  LEAVING: 'LEAVING',
-  DISPOSING: 'DISPOSING',
-  DISPOSED: 'DISPOSED',
-  REINITIALIZING: 'REINITIALIZING',
-};
 
 export function JitsiRoom({ cls, domain, student, onClose }) {
   const { user } = useAuth();
@@ -660,6 +650,7 @@ function ClassForm({ initial, courses, onClose, onSaved, isAdmin }) {
     title: initial?.title || '',
     description: initial?.description || '',
     date: toDatePart(defaultStart),
+    endDate: toDatePart(defaultEnd),
     startTime: toTimePart(defaultStart),
     endTime: toTimePart(defaultEnd),
     meetingLink: initial?.meetingLink || '',
@@ -676,13 +667,22 @@ function ClassForm({ initial, courses, onClose, onSaved, isAdmin }) {
     Array.isArray(initial?.selectedStudents) ? initial.selectedStudents.map((s) => String(s._id || s)) : []
   );
 
-  const set = (k) => (e) => setF((s) => ({ ...s, [k]: e.target.value }));
+  const set = (k) => (e) => {
+    const val = e.target.value;
+    setF((s) => {
+      if (k === 'date') {
+        const keepSynced = !s.endDate || s.endDate === s.date || s.endDate < val;
+        return { ...s, date: val, ...(keepSynced ? { endDate: val } : {}) };
+      }
+      return { ...s, [k]: val };
+    });
+  };
   const setCheck = (k) => (e) => setF((s) => ({ ...s, [k]: e.target.checked }));
 
   const parsedTiming = useMemo(() => {
-    if (!f.date || !f.startTime || !f.endTime) return { valid: false, durationMin: 0, error: 'Choose date, start time, and end time.' };
+    if (!f.date || !f.endDate || !f.startTime || !f.endTime) return { valid: false, durationMin: 0, error: 'Choose date, start time, and end time.' };
     const start = new Date(`${f.date}T${f.startTime}:00+05:30`);
-    const end = new Date(`${f.date}T${f.endTime}:00+05:30`);
+    const end = new Date(`${f.endDate}T${f.endTime}:00+05:30`);
     if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
       return { valid: false, durationMin: 0, error: 'Enter a valid date and time.' };
     }
@@ -690,7 +690,7 @@ function ClassForm({ initial, courses, onClose, onSaved, isAdmin }) {
     if (durationMin < 1) return { valid: false, durationMin, error: 'End time must be at least 1 minute after start time.' };
     if (durationMin > 480) return { valid: false, durationMin, error: 'Class duration cannot exceed 8 hours (480 minutes).' };
     return { valid: true, start, end, durationMin, error: '' };
-  }, [f.date, f.startTime, f.endTime]);
+  }, [f.date, f.endDate, f.startTime, f.endTime]);
 
   const validationError = useMemo(() => {
     if (!f.courseId) return 'Select a course.';
@@ -773,12 +773,15 @@ function ClassForm({ initial, courses, onClose, onSaved, isAdmin }) {
           <Field label="Description" className="sm:col-span-2">
             <textarea className="input min-h-[72px]" value={f.description} onChange={set('description')} placeholder="Agenda, prerequisites, or topics covered…" />
           </Field>
-          <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <Field label="Date">
+          <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <Field label="Start date">
               <input type="date" className="input" value={f.date} onChange={set('date')} />
             </Field>
             <Field label="Start time">
               <input type="time" className="input" value={f.startTime} onChange={set('startTime')} />
+            </Field>
+            <Field label="End date">
+              <input type="date" className="input" min={f.date} value={f.endDate} onChange={set('endDate')} />
             </Field>
             <Field label={`End time ${parsedTiming.valid ? `(${parsedTiming.durationMin} min)` : ''}`}>
               <input type="time" className="input" value={f.endTime} onChange={set('endTime')} />

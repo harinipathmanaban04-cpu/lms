@@ -16,6 +16,7 @@ import {
 } from '../services/access.js';
 import { attendanceView, joinClass, leaveClass, heartbeatClass, classWindowOpen, getStudentAttendances, closeOpenSessionsForClass } from '../services/attendance.js';
 import { scheduleClassTimers, clearClassTimers, endAndFinalizeClass } from '../services/liveScheduler.js';
+import { assertNoConflict, formatIstRange } from '../services/liveConflict.js';
 import { notifyUsers } from '../services/notify.js';
 import { logActivity } from '../services/activity.js';
 import { emitToUsers, emitToAdmins } from '../services/realtime.js';
@@ -96,18 +97,6 @@ async function validateSelectedStudents(trainerId, courseId, rawIds) {
     throw new ApiError(403, 'One or more selected students are not assigned to you for this course');
   }
   return uniqueRaw;
-}
-
-function formatIstRange(startsAt, endsAt) {
-  const dateStr = startsAt.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric' });
-  const startStr = startsAt.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' });
-  const endStr = endsAt.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' });
-  return `${dateStr} · ${startStr} – ${endStr} IST`;
-}
-
-async function assertNoConflict(trainerId, startsAt, endsAt, ignoreId = null) {
-  const clash = await LiveClass.findOne({ trainer: trainerId, isDeleted: { $ne: true }, status: { $ne: 'cancelled' }, startsAt: { $lt: endsAt }, endsAt: { $gt: startsAt }, ...(ignoreId ? { _id: { $ne: ignoreId } } : {}) }).populate('course', 'title');
-  if (clash) throw new ApiError(409, `Schedule conflict with "${clash.title}" (${clash.course?.title}) at ${clash.startsAt.toISOString()}`);
 }
 
 async function fanout(c, event, extra = {}, explicitStudents = null) {
@@ -209,7 +198,7 @@ router.post('/', requireRole('trainer'), validate(createBody), asyncHandler(asyn
   for (let i = 0; i < count; i++) {
     const startsAt = new Date(b.startsAt.getTime() + i * stepMs);
     const endsAt = new Date(startsAt.getTime() + b.durationMin * 60000);
-    await assertNoConflict(req.user._id, startsAt, endsAt);
+    await assertNoConflict({ trainerId: req.user._id, selectedStudentIds, startsAt, endsAt });
     slots.push({ startsAt, endsAt });
   }
 
@@ -280,12 +269,20 @@ router.patch('/:id', requireRole('trainer', 'admin'), validate(patchBody), async
 
   const startsAt = b.startsAt || c.startsAt;
   const endsAt = b.durationMin ? new Date(startsAt.getTime() + b.durationMin * 60000) : b.startsAt ? new Date(startsAt.getTime() + (c.endsAt - c.startsAt)) : c.endsAt;
-  await assertNoConflict(c.trainer, startsAt, endsAt, c._id);
+  if (endsAt <= startsAt) throw new ApiError(400, 'End time must be after start time');
 
   let nextSelected = prevSelected;
   if (b.selectedStudents !== undefined) {
     nextSelected = await validateSelectedStudents(c.trainer, c.course, b.selectedStudents);
   }
+
+  await assertNoConflict({
+    trainerId: c.trainer,
+    selectedStudentIds: nextSelected,
+    startsAt,
+    endsAt,
+    ignoreIds: [c._id],
+  });
 
   Object.assign(c, {
     ...(b.title && { title: b.title }),
@@ -312,6 +309,15 @@ router.patch('/:id', requireRole('trainer', 'admin'), validate(patchBody), async
     for (const sib of siblings) {
       const sibStart = new Date(sib.startsAt.getTime() + deltaMs);
       const sibEnd = new Date(sibStart.getTime() + durationMs);
+      if (b.startsAt || b.durationMin || b.selectedStudents !== undefined) {
+        await assertNoConflict({
+          trainerId: sib.trainer,
+          selectedStudentIds: nextSelected,
+          startsAt: sibStart,
+          endsAt: sibEnd,
+          ignoreIds: [c._id, sib._id],
+        });
+      }
       Object.assign(sib, {
         ...(b.title && { title: b.title }),
         ...(b.description !== undefined && { description: b.description }),
