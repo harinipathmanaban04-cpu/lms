@@ -13,7 +13,7 @@ import { fmtDate, fmtTime, humanSeconds } from '../../utils/format.js';
 /* ---------------------------------------------------------------- JaaS (8x8.vc) Meet embed */
 const jitsiScriptPromises = new Map();
 
-function loadJitsi(scriptUrl, domain) {
+function loadJitsi(scriptUrl, domain, timeoutMs = 15000) {
   const src = scriptUrl || `https://${domain}/external_api.js`;
   if (typeof window.JitsiMeetExternalAPI === 'function' && window.__jitsiScriptUrl === src) {
     return Promise.resolve();
@@ -23,17 +23,36 @@ function loadJitsi(scriptUrl, domain) {
   }
   const promise = new Promise((resolve, reject) => {
     const existing = document.querySelector(`script[src="${src}"]`);
-    if (existing && typeof window.JitsiMeetExternalAPI === 'function') {
-      window.__jitsiScriptUrl = src;
-      resolve();
-      return;
+    if (existing) {
+      if (typeof window.JitsiMeetExternalAPI === 'function') {
+        window.__jitsiScriptUrl = src;
+        resolve();
+        return;
+      }
+      if (existing.dataset.loaded === '1') {
+        jitsiScriptPromises.delete(src);
+        reject(new Error(`Jitsi External API script loaded from ${domain} but window.JitsiMeetExternalAPI is missing.`));
+        return;
+      }
     }
     const s = existing || document.createElement('script');
     if (!existing) {
       s.src = src;
       s.async = true;
     }
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      jitsiScriptPromises.delete(src);
+      if (!existing && s.parentNode) s.parentNode.removeChild(s);
+      reject(new Error(`Timed out loading JaaS meeting script from ${domain}. Use Retry or “New tab”.`));
+    }, timeoutMs);
     const onLoad = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      s.dataset.loaded = '1';
       if (typeof window.JitsiMeetExternalAPI !== 'function') {
         jitsiScriptPromises.delete(src);
         reject(new Error(`Jitsi External API did not initialize from ${domain}.`));
@@ -43,6 +62,9 @@ function loadJitsi(scriptUrl, domain) {
       resolve();
     };
     const onError = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
       jitsiScriptPromises.delete(src);
       if (!existing && s.parentNode) s.parentNode.removeChild(s);
       reject(new Error(`Could not load the JaaS meeting service (${domain}). Use “New tab” instead.`));
@@ -231,14 +253,13 @@ export function JitsiRoom({ cls, domain, student, onClose }) {
           iframe.setAttribute('allow', 'camera; microphone; display-capture; autoplay; clipboard-write; encrypted-media; fullscreen');
         }
 
-        const attach = (ev, fn) => {
-          if (typeof instance.addEventListener === 'function') instance.addEventListener(ev, fn);
-          else if (typeof instance.addListener === 'function') instance.addListener(ev, fn);
-        };
-        attach('videoConferenceJoined', handleJoined);
-        attach('videoConferenceLeft', handleLeft);
-        attach('readyToClose', handleLeft);
-        attach('errorOccurred', handleError);
+        if (typeof instance?.addEventListener !== 'function') {
+          throw new Error('Jitsi meeting instance did not expose addEventListener.');
+        }
+        instance.addEventListener('videoConferenceJoined', handleJoined);
+        instance.addEventListener('videoConferenceLeft', handleLeft);
+        instance.addEventListener('readyToClose', handleLeft);
+        instance.addEventListener('errorOccurred', handleError);
 
         setState('live');
       } catch (e) {
