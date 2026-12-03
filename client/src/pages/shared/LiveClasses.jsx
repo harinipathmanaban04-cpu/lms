@@ -80,10 +80,12 @@ function loadJitsi(scriptUrl, domain, timeoutMs = 15000) {
 }
 
 const MEETING_PHASE = {
+  IDLE: 'IDLE',
   INITIALIZING: 'INITIALIZING',
   READY: 'READY',
   JOINED: 'JOINED',
   LEAVING: 'LEAVING',
+  DISPOSING: 'DISPOSING',
   DISPOSED: 'DISPOSED',
   REINITIALIZING: 'REINITIALIZING',
 };
@@ -93,10 +95,10 @@ export function JitsiRoom({ cls, domain, student, onClose }) {
   const toast = useToast();
   const jitsiContainerRef = useRef(null);
   const sessionRef = useRef(null);
-  const phaseRef = useRef(MEETING_PHASE.INITIALIZING);
+  const phaseRef = useRef(MEETING_PHASE.IDLE);
   const generationRef = useRef(0);
   const disposePromiseRef = useRef(null);
-  const [phase, setPhase] = useState(MEETING_PHASE.INITIALIZING);
+  const [phase, setPhase] = useState(MEETING_PHASE.IDLE);
   const [errorMsg, setErrorMsg] = useState('');
   const [tabUrl, setTabUrl] = useState(cls.meetingLink || '');
   const [attempt, setAttempt] = useState(0);
@@ -156,8 +158,8 @@ export function JitsiRoom({ cls, domain, student, onClose }) {
     targetSession.disposed = true;
     const { api: jitsiApi, listeners } = targetSession;
 
-    const task = Promise.resolve()
-      .then(() => {
+    const run = () => {
+      try {
         if (jitsiApi && Array.isArray(listeners) && typeof jitsiApi.removeEventListener === 'function') {
           for (const [eventName, handler] of listeners) {
             try {
@@ -175,20 +177,26 @@ export function JitsiRoom({ cls, domain, student, onClose }) {
             console.error('[JitsiRoom] Failed to dispose Jitsi instance:', err);
           }
         }
+      } finally {
         if (sessionRef.current === targetSession) {
           sessionRef.current = null;
         }
-      })
-      .finally(() => {
         disposePromiseRef.current = null;
-      });
+      }
+    };
 
+    const task = Promise.resolve();
     disposePromiseRef.current = task;
+    run();
     return task;
   };
 
   const leaveMeeting = async ({ sendHangup = false } = {}) => {
-    if (phaseRef.current === MEETING_PHASE.LEAVING || phaseRef.current === MEETING_PHASE.DISPOSED) {
+    if (
+      phaseRef.current === MEETING_PHASE.LEAVING ||
+      phaseRef.current === MEETING_PHASE.DISPOSING ||
+      phaseRef.current === MEETING_PHASE.DISPOSED
+    ) {
       return;
     }
     generationRef.current += 1;
@@ -210,6 +218,7 @@ export function JitsiRoom({ cls, domain, student, onClose }) {
     }
 
     markLeave();
+    setLifecycle(MEETING_PHASE.DISPOSING);
     await disposeSession(active);
     setLifecycle(MEETING_PHASE.DISPOSED);
     onClose();
@@ -219,7 +228,8 @@ export function JitsiRoom({ cls, domain, student, onClose }) {
     if (
       phaseRef.current === MEETING_PHASE.INITIALIZING ||
       phaseRef.current === MEETING_PHASE.REINITIALIZING ||
-      phaseRef.current === MEETING_PHASE.LEAVING
+      phaseRef.current === MEETING_PHASE.LEAVING ||
+      phaseRef.current === MEETING_PHASE.DISPOSING
     ) {
       return;
     }
@@ -386,7 +396,9 @@ export function JitsiRoom({ cls, domain, student, onClose }) {
       } catch (e) {
         if (gen !== generationRef.current) return;
         console.error('[JitsiRoom] Initialization error:', e);
+        setLifecycle(MEETING_PHASE.DISPOSING);
         await disposeSession(localSession || sessionRef.current);
+        if (gen !== generationRef.current) return;
         setLifecycle(MEETING_PHASE.DISPOSED);
         setErrorMsg(e?.message || 'Unable to connect to the JaaS live classroom.');
         toast.error(e?.message || 'Unable to join live class');
@@ -434,9 +446,11 @@ export function JitsiRoom({ cls, domain, student, onClose }) {
   }, [cls._id, attempt]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const isBusyOverlay =
+    phase === MEETING_PHASE.IDLE ||
     phase === MEETING_PHASE.INITIALIZING ||
     phase === MEETING_PHASE.REINITIALIZING ||
-    phase === MEETING_PHASE.LEAVING;
+    phase === MEETING_PHASE.LEAVING ||
+    phase === MEETING_PHASE.DISPOSING;
   const isErrorOverlay = phase === MEETING_PHASE.DISPOSED && Boolean(errorMsg);
 
   return createPortal(
@@ -463,11 +477,15 @@ export function JitsiRoom({ cls, domain, student, onClose }) {
           <button
             type="button"
             className="btn-accent btn-sm"
-            disabled={phase === MEETING_PHASE.LEAVING}
+            disabled={
+              phase === MEETING_PHASE.LEAVING ||
+              phase === MEETING_PHASE.DISPOSING ||
+              phase === MEETING_PHASE.DISPOSED
+            }
             onClick={() => { void leaveMeeting({ sendHangup: true }); }}
           >
             <LogOut className="h-3.5 w-3.5" />
-            {phase === MEETING_PHASE.LEAVING ? 'Leaving…' : 'Leave class'}
+            {phase === MEETING_PHASE.LEAVING || phase === MEETING_PHASE.DISPOSING ? 'Leaving…' : 'Leave class'}
           </button>
         </div>
       </header>
