@@ -7,6 +7,7 @@ import { useApi, useSocketEvent } from '../../hooks/useApi.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
 import { PageHeader, Modal, Field, Select, StatusBadge, Badge, EmptyState, PageLoader, ErrorState, Tabs, Avatar, AvatarStack, DataTable, useConfirm, useAction, Spinner, cx } from '../../components/ui.jsx';
+import CommonStudentSelector from '../../components/CommonStudentSelector.jsx';
 import { fmtDate, fmtTime, humanSeconds } from '../../utils/format.js';
 
 /* ---------------------------------------------------------------- JaaS (8x8.vc) Meet embed */
@@ -319,69 +320,12 @@ function ClassForm({ initial, courses, onClose, onSaved, isAdmin }) {
     editScope: 'single',
   });
 
-  const [students, setStudents] = useState([]);
-  const [studentsLoading, setStudentsLoading] = useState(false);
-  const [studentsError, setStudentsError] = useState('');
-  const [search, setSearch] = useState('');
   const [selectedIds, setSelectedIds] = useState(() =>
     Array.isArray(initial?.selectedStudents) ? initial.selectedStudents.map((s) => String(s._id || s)) : []
   );
 
-  useEffect(() => {
-    if (isAdmin) {
-      if (Array.isArray(initial?.selectedStudents)) {
-        setStudents(initial.selectedStudents);
-      }
-      return;
-    }
-    if (!f.courseId) {
-      setStudents([]);
-      setSelectedIds([]);
-      return;
-    }
-    let cancelled = false;
-    setStudentsLoading(true);
-    setStudentsError('');
-    api.get('/live/trainer-students', { courseId: f.courseId })
-      .then((res) => {
-        if (cancelled) return;
-        const list = res?.items || [];
-        setStudents(list);
-        const validSet = new Set(list.map((s) => String(s._id)));
-        setSelectedIds((prev) => prev.filter((id) => validSet.has(String(id))));
-      })
-      .catch((e) => {
-        if (cancelled) return;
-        setStudents([]);
-        setSelectedIds([]);
-        setStudentsError(e.message || 'Could not load assigned students');
-      })
-      .finally(() => {
-        if (!cancelled) setStudentsLoading(false);
-      });
-    return () => { cancelled = true; };
-  }, [f.courseId, isAdmin]); // eslint-disable-line react-hooks/exhaustive-deps
-
   const set = (k) => (e) => setF((s) => ({ ...s, [k]: e.target.value }));
   const setCheck = (k) => (e) => setF((s) => ({ ...s, [k]: e.target.checked }));
-
-  const filteredStudents = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return students;
-    return students.filter((s) =>
-      (s.name || '').toLowerCase().includes(q) ||
-      (s.email || '').toLowerCase().includes(q) ||
-      (s.teamName || '').toLowerCase().includes(q)
-    );
-  }, [students, search]);
-
-  const selectedSet = useMemo(() => new Set(selectedIds.map(String)), [selectedIds]);
-  const toggleStudent = (id) => {
-    const sid = String(id);
-    setSelectedIds((prev) => (prev.includes(sid) ? prev.filter((x) => x !== sid) : [...prev, sid]));
-  };
-  const selectAll = () => setSelectedIds(students.map((s) => String(s._id)));
-  const deselectAll = () => setSelectedIds([]);
 
   const parsedTiming = useMemo(() => {
     if (!f.date || !f.startTime || !f.endTime) return { valid: false, durationMin: 0, error: 'Choose date, start time, and end time.' };
@@ -492,105 +436,14 @@ function ClassForm({ initial, courses, onClose, onSaved, isAdmin }) {
 
         {/* Dedicated Student Selection Section */}
         {!isAdmin && (
-          <section className="rounded-2xl border border-[#C7E6E5] bg-[#F7FCFC] p-4 shadow-xs">
-            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-              <div>
-                <h3 className="text-sm font-bold text-[#142C3A] flex items-center gap-2">
-                  <UserCheck className="h-4 w-4 text-[#078F91]" />
-                  Select Students for This Live Class
-                </h3>
-                <p className="text-xs text-[#647681] mt-0.5">
-                  Assigned Students ({students.length}) · <b className="text-[#078F91]">Selected: {selectedIds.length} of {students.length}</b>
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={selectAll}
-                  disabled={!students.length || selectedIds.length === students.length}
-                  className="btn-ghost btn-sm !text-xs !py-1 !px-2.5 disabled:opacity-40"
-                >
-                  <CheckSquare className="h-3.5 w-3.5 text-[#078F91]" /> Select All
-                </button>
-                <button
-                  type="button"
-                  onClick={deselectAll}
-                  disabled={selectedIds.length === 0}
-                  className="btn-ghost btn-sm !text-xs !py-1 !px-2.5 disabled:opacity-40"
-                >
-                  <Square className="h-3.5 w-3.5 text-[#647681]" /> Deselect All
-                </button>
-                {selectedIds.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={deselectAll}
-                    className="btn-ghost btn-sm !text-xs !py-1 !px-2 text-rose-600 hover:!bg-rose-50"
-                  >
-                    Clear
-                  </button>
-                )}
-              </div>
-            </div>
-
-            <div className="relative mb-3">
-              <Search className="h-4 w-4 text-[#647681] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                className="input !pl-9 !bg-white"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search students by name, email, or team…"
-              />
-            </div>
-
-            {studentsLoading ? (
-              <div className="py-6 text-center text-xs text-[#647681] flex items-center justify-center gap-2">
-                <Spinner className="h-4 w-4" /> Loading assigned students…
-              </div>
-            ) : studentsError ? (
-              <p className="text-xs text-rose-600 py-3">{studentsError}</p>
-            ) : filteredStudents.length === 0 ? (
-              <div className="py-6 text-center text-xs text-[#647681] bg-white rounded-xl border border-dashed border-[#DCEBEA]">
-                {students.length === 0
-                  ? 'No active students are assigned to your team for this course yet.'
-                  : 'No students match your search.'}
-              </div>
-            ) : (
-              <div className="max-h-56 overflow-y-auto scroll-thin grid grid-cols-1 sm:grid-cols-2 gap-2 pr-1">
-                {filteredStudents.map((s) => {
-                  const checked = selectedSet.has(String(s._id));
-                  return (
-                    <label
-                      key={s._id}
-                      className={cx(
-                        'flex items-center gap-3 p-2.5 rounded-xl border cursor-pointer transition-all select-none',
-                        checked
-                          ? 'border-[#078F91] bg-white ring-1 ring-[#078F91]/30 shadow-xs'
-                          : 'border-[#DCEBEA] bg-white/80 hover:bg-white hover:border-[#9AD3D4]'
-                      )}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() => toggleStudent(s._id)}
-                        className="h-4 w-4 rounded border-[#9AD3D4] text-[#078F91] focus:ring-[#078F91] shrink-0"
-                      />
-                      <Avatar user={s} size={32} />
-                      <div className="min-w-0 flex-1">
-                        <p className="text-xs font-bold text-[#142C3A] truncate">{s.name}</p>
-                        <p className="text-[11px] text-[#647681] truncate">{s.email}</p>
-                      </div>
-                      {s.teamName && (
-                        <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#E6F5F4] text-[#078F91] shrink-0 max-w-[85px] truncate" title={s.teamName}>
-                          {s.teamName}
-                        </span>
-                      )}
-                    </label>
-                  );
-                })}
-              </div>
-            )}
-          </section>
+          <CommonStudentSelector
+            courseId={f.courseId}
+            selectedIds={selectedIds}
+            onChange={setSelectedIds}
+            disabled={busy}
+            title="Select Students for This Live Class"
+            subtitle="Only selected students will see this class, receive notifications, and join the meeting."
+          />
         )}
 
         {/* Meeting Settings & Recurrence */}

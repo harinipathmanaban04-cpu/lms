@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { Upload, FileText, Presentation, File, Trash2, Pencil, Download, Eye } from 'lucide-react';
+import { Upload, FileText, Presentation, File, Trash2, Pencil, Download, Eye, Users } from 'lucide-react';
 import { api, mediaUrl } from '../../services/api.js';
 import { useApi } from '../../hooks/useApi.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { PageHeader, Modal, Field, Select, PageLoader, EmptyState, ErrorState, Badge, useConfirm, useAction, Spinner, cx } from '../../components/ui.jsx';
+import CommonStudentSelector from '../../components/CommonStudentSelector.jsx';
 import { bytes, fmtDate } from '../../utils/format.js';
 
 export const MaterialIcon = ({ type, className = 'h-5 w-5' }) => (type === 'presentation' ? <Presentation className={className} /> : type === 'pdf' || type === 'document' ? <FileText className={className} /> : <File className={className} />);
@@ -15,6 +16,9 @@ function MaterialForm({ courses, initial, onClose, onSaved }) {
   const [videoId, setVideoId] = useState(initial?.video?._id || '');
   const [title, setTitle] = useState(initial?.title || '');
   const [description, setDescription] = useState(initial?.description || '');
+  const [assignedStudentIds, setAssignedStudentIds] = useState(() =>
+    Array.isArray(initial?.assignedStudents) ? initial.assignedStudents.map((s) => String(s._id || s)) : []
+  );
   const [file, setFile] = useState(null);
   const [busy, run] = useAction(toast);
   const vids = useApi(() => (courseId ? api.get('/trainer/videos', { course: courseId }) : Promise.resolve({ items: [] })), [courseId]);
@@ -25,21 +29,38 @@ function MaterialForm({ courses, initial, onClose, onSaved }) {
     if (title.trim().length < 2) return toast.error('Enter a title');
     if (!initial && !file) return toast.error('Choose a file to upload');
     if (!initial && !courses.some((course) => String(course._id) === String(courseId))) return toast.error('Select a course from the course list');
+    if (assignedStudentIds.length === 0) return toast.error('Select at least one student for this study material');
     const r = await run(async () => {
-      if (initial) return api.patch(`/materials/${initial._id}`, { title, description, videoId });
-      const fd = new FormData(); fd.append('courseId', courseId); fd.append('videoId', videoId); fd.append('title', title); fd.append('description', description); fd.append('file', file);
+      if (initial) return api.patch(`/materials/${initial._id}`, { title, description, videoId, assignedStudents: assignedStudentIds });
+      const fd = new FormData();
+      fd.append('courseId', courseId);
+      fd.append('videoId', videoId);
+      fd.append('title', title);
+      fd.append('description', description);
+      fd.append('assignedStudents', JSON.stringify(assignedStudentIds));
+      fd.append('file', file);
       return api.form('/materials', fd);
-    }, initial ? 'Material updated' : 'Material uploaded: students notified');
+    }, initial ? 'Material updated' : 'Material uploaded: selected students notified');
     if (r) { onSaved(); onClose(); }
   };
   return (
-    <Modal open onClose={onClose} title={initial ? 'Edit material' : 'Upload study material'} footer={<><button className="btn-ghost" onClick={onClose}>Cancel</button><button className="btn-primary" disabled={busy} onClick={save}>{busy && <Spinner className="h-4 w-4 !text-white" />}{initial ? 'Save' : 'Upload'}</button></>}>
-      <div className="grid sm:grid-cols-2 gap-4">
-        <Field label="Course"><Select value={courseId} onChange={(e) => { setCourseId(e.target.value); setVideoId(''); }} disabled={Boolean(initial)}>{(initial ? [initial.course] : courses).map((c) => <option key={c._id} value={c._id}>{c.title}</option>)}</Select></Field>
-        <Field label="Chapter / video (optional)"><Select value={videoId} onChange={(e) => setVideoId(e.target.value)}><option value="">Whole course</option>{(vids.data?.items || []).map((v) => <option key={v._id} value={v._id}>{v.chapterTitle} — {v.title}</option>)}</Select></Field>
-        <Field label="Title" className="sm:col-span-2"><input className="input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Chapter 1 slides" /></Field>
-        <Field label="Description" className="sm:col-span-2"><textarea className="input min-h-[70px]" value={description} onChange={(e) => setDescription(e.target.value)} /></Field>
-        {!initial && <Field label="File" className="sm:col-span-2" hint="PDF, Word, PowerPoint, Excel, ZIP, TXT or CSV · max 25 MB"><label className="btn-ghost w-full cursor-pointer"><Upload className="h-4 w-4" /><span className="truncate">{file ? `${file.name} (${bytes(file.size)})` : 'Choose file'}</span><input type="file" className="sr-only" accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.csv,.md,.zip" onChange={(e) => setFile(e.target.files[0] || null)} /></label></Field>}
+    <Modal open onClose={onClose} size="lg" title={initial ? 'Edit material' : 'Upload study material'} footer={<><button className="btn-ghost" onClick={onClose}>Cancel</button><button className="btn-primary" disabled={busy || assignedStudentIds.length === 0} onClick={save}>{busy && <Spinner className="h-4 w-4 !text-white" />}{initial ? 'Save' : 'Upload'}</button></>}>
+      <div className="space-y-4">
+        <div className="grid sm:grid-cols-2 gap-4">
+          <Field label="Course"><Select value={courseId} onChange={(e) => { setCourseId(e.target.value); setVideoId(''); }} disabled={Boolean(initial)}>{(initial ? [initial.course] : courses).map((c) => <option key={c._id} value={c._id}>{c.title}</option>)}</Select></Field>
+          <Field label="Chapter / video (optional)"><Select value={videoId} onChange={(e) => setVideoId(e.target.value)}><option value="">Whole course</option>{(vids.data?.items || []).map((v) => <option key={v._id} value={v._id}>{v.chapterTitle} — {v.title}</option>)}</Select></Field>
+          <Field label="Title" className="sm:col-span-2"><input className="input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Chapter 1 slides" /></Field>
+          <Field label="Description" className="sm:col-span-2"><textarea className="input min-h-[70px]" value={description} onChange={(e) => setDescription(e.target.value)} /></Field>
+          {!initial && <Field label="File" className="sm:col-span-2" hint="PDF, Word, PowerPoint, Excel, ZIP, TXT or CSV · max 25 MB"><label className="btn-ghost w-full cursor-pointer"><Upload className="h-4 w-4" /><span className="truncate">{file ? `${file.name} (${bytes(file.size)})` : 'Choose file'}</span><input type="file" className="sr-only" accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.csv,.md,.zip" onChange={(e) => setFile(e.target.files[0] || null)} /></label></Field>}
+        </div>
+        <CommonStudentSelector
+          courseId={courseId}
+          selectedIds={assignedStudentIds}
+          onChange={setAssignedStudentIds}
+          disabled={busy}
+          title="Assign Study Material To Students"
+          subtitle="Only selected students can view and download this file."
+        />
       </div>
     </Modal>
   );
@@ -77,6 +98,12 @@ export default function Materials() {
                 <div className="flex flex-wrap items-center gap-1.5 mt-2">
                   <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold bg-[#F1FAF9] border border-[#DFECEB] text-[#142B38] uppercase">{m.type}</span>
                   <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-[#F1FAF9] border border-[#DFECEB] text-[#667984]">{bytes(m.file?.size)}</span>
+                  <Badge tone="teal">
+                    <Users className="h-3 w-3" />
+                    {Array.isArray(m.assignedStudents)
+                      ? `${m.assignedStudents.length} student${m.assignedStudents.length === 1 ? '' : 's'}`
+                      : 'All enrolled'}
+                  </Badge>
                 </div>
               </div>
               <div className="mt-3 pt-2.5 border-t border-[#DFECEB] flex items-center gap-1.5">

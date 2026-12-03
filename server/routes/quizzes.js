@@ -348,6 +348,8 @@ router.put('/:id', asyncHandler(async (req, res) => {
       durationMin: z.coerce.number().int().min(0).max(600).optional(),
       totalQuestions: z.coerce.number().int().min(1).max(100).optional(),
       passMarks: z.coerce.number().int().min(1).max(100).optional(),
+      targetType: z.enum(['all', 'students']).optional(),
+      assignedStudentIds: z.array(z.string()).optional(),
       questions: z.array(questionSchema).min(1, 'Add at least one question').max(100, 'Maximum 100 questions allowed'),
     }).parse(req.body);
     if (body.totalQuestions !== undefined && body.questions.length !== body.totalQuestions) {
@@ -355,6 +357,15 @@ router.put('/:id', asyncHandler(async (req, res) => {
     }
     if (body.passMarks !== undefined && body.passMarks > body.questions.length) {
       throw new ApiError(400, 'Passing marks cannot exceed total questions');
+    }
+    if (body.targetType !== undefined) {
+      q.targetType = body.targetType;
+      q.assignedStudents = body.targetType === 'students'
+        ? await validateAssignedStudentsForTrainer(req.user._id, q.course, body.assignedStudentIds || [])
+        : [];
+    } else if (body.assignedStudentIds !== undefined) {
+      q.targetType = 'students';
+      q.assignedStudents = await validateAssignedStudentsForTrainer(req.user._id, q.course, body.assignedStudentIds);
     }
     if (body.title !== undefined) q.title = body.title;
     if (body.description !== undefined) q.description = body.description;
@@ -402,6 +413,8 @@ router.post('/video/:videoId', validate(z.object({
   durationMin: z.coerce.number().int().min(0).max(600).optional().default(0),
   totalQuestions: z.coerce.number().int().min(1).max(100).optional(),
   passMarks: z.coerce.number().int().min(1).max(100).optional(),
+  targetType: z.enum(['all', 'students']).optional(),
+  assignedStudentIds: z.array(z.string()).optional(),
   questions: z.array(questionSchema).min(1, 'Add at least one question').max(100, 'Maximum 100 questions allowed'),
 })), asyncHandler(async (req, res) => {
   if (req.body.totalQuestions !== undefined && req.body.questions.length !== req.body.totalQuestions) {
@@ -420,6 +433,17 @@ router.post('/video/:videoId', validate(z.object({
   if (existing?.status === 'published') throw new ApiError(409, 'Unpublish the quiz before replacing its questions');
   const nextVersion = existing ? (existing.version || 1) + 1 : 1;
   const computedPass = req.body.passMarks || videoQuizPassMarks({ questions: req.body.questions });
+  let targetType = req.body.targetType;
+  let assignedStudents = [];
+  if (targetType === 'students' || req.body.assignedStudentIds !== undefined) {
+    targetType = 'students';
+    assignedStudents = await validateAssignedStudentsForTrainer(req.user._id, v.course, req.body.assignedStudentIds || []);
+  } else if (!targetType && Array.isArray(v.assignedStudents) && v.assignedStudents.length) {
+    targetType = 'students';
+    assignedStudents = v.assignedStudents.map(String);
+  } else {
+    targetType = targetType || 'all';
+  }
   const quiz = await Quiz.findOneAndUpdate(
     { video: v._id },
     {
@@ -434,6 +458,8 @@ router.post('/video/:videoId', validate(z.object({
         questions: req.body.questions,
         maxMarks: req.body.questions.length,
         passMarks: computedPass,
+        targetType,
+        assignedStudents,
         version: nextVersion,
         source: 'manual',
         status: 'draft',
@@ -479,8 +505,11 @@ router.post('/:id/publish', asyncHandler(async (req, res) => {
       q.status = 'published';
       q.publishedAt = new Date();
       await q.save();
-      const students = await effectiveVideoStudentIds(v);
+      const students = q.targetType === 'students'
+        ? (q.assignedStudents || []).map(String)
+        : await effectiveVideoStudentIds(v);
       emitToUsers(students, 'quiz:published', { videoId: String(v._id), quizId: String(q._id), courseId: String(q.course), title: q.title });
+      await notifyUsers(students, { title: 'New video quiz available', body: q.title, type: 'quiz_published', link: `/student/learn/${q.course}`, sender: req.user._id });
       await logActivity(req.user, 'quiz_publish', { entity: 'quiz', entityId: q._id, detail: q.title });
       return res.json({ quiz: q });
     }

@@ -185,6 +185,7 @@ const materialSchema = new Schema(
     title: { type: String, required: true, trim: true },
     description: { type: String, default: '' },
     type: { type: String, default: 'other' }, // pdf | document | presentation | other
+    assignedStudents: { type: [ref('User')], default: undefined, index: true },
     file: fileSub,
   },
   { timestamps: true }

@@ -121,13 +121,16 @@ export async function publishVideoQuiz(trainer, video) {
   quiz.publishedAt = new Date();
   await Promise.all([video.save(), quiz.save()]);
   const students = await effectiveVideoStudentIds(video);
+  const quizStudents = quiz.targetType === 'students'
+    ? (quiz.assignedStudents || []).map(String)
+    : students;
   const payload = { videoId: String(video._id), quizId: String(quiz._id), courseId: String(video.course), title: video.title };
   emitToUsers(students, 'video:published', payload);
-  emitToUsers(students, 'quiz:published', payload);
+  emitToUsers(quizStudents, 'quiz:published', payload);
   emitToAdmins('video:published', payload);
   if (first) {
     await notifyUsers(students, { title: 'New video published', body: video.title, type: 'video_published', link: `/student/learn/${video.course}`, sender: trainer._id });
-    await notifyUsers(students, { title: 'New quiz published', body: quiz.title, type: 'quiz_published', link: `/student/learn/${video.course}`, sender: trainer._id });
+    await notifyUsers(quizStudents, { title: 'New quiz published', body: quiz.title, type: 'quiz_published', link: `/student/learn/${video.course}`, sender: trainer._id });
     if (video.isSpecialUpload && video.uploadedBy) {
       await notifyUsers([video.uploadedBy], { title: 'Video & quiz published to students', body: `"${video.title}" and its quiz were published by ${trainer.name || 'the assigned trainer'}.`, type: 'video_published', link: `/special-upload/courses/${video.course}`, sender: trainer._id });
       emitToUser(String(video.uploadedBy), 'special-video:updated', { videoId: String(video._id), specialStatus: 'PUBLISHED_TO_STUDENTS' });

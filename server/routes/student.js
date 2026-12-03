@@ -6,7 +6,7 @@ import { Video, VideoProgress, Quiz, QuizAttempt, StudyMaterial, Certificate, As
 import { LiveClass, Notification } from '../models/Comms.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
 import { asyncHandler, validate, ApiError, mustId, round } from '../utils/http.js';
-import { courseIdsOfStudent, assertStudentHasCourse, trainerOfStudent, studentLiveClassFilter, isStudentAssignedToVideo } from '../services/access.js';
+import { courseIdsOfStudent, assertStudentHasCourse, trainerOfStudent, studentLiveClassFilter, isStudentAssignedToVideo, studentMaterialFilter, isStudentAssignedToQuiz } from '../services/access.js';
 import { studentCourseState, assertStudentCanUseVideo, recordHeartbeat, startAttempt, submitAttempt, attemptResult, videoQuizPassMarks } from '../services/learning.js';
 import { studentMetrics } from '../services/metrics.js';
 import { isOnline } from '../sockets/index.js';
@@ -31,7 +31,7 @@ router.get('/dashboard', asyncHandler(async (req, res) => {
   const [upcoming, notifications, materials, weekly, certs] = await Promise.all([
     LiveClass.find({ course: { $in: cIds }, isDeleted: { $ne: true }, ...studentLiveClassFilter(sid), status: { $in: ['scheduled', 'live'] }, endsAt: { $gte: new Date() } }).populate('course', 'title').populate('trainer', 'name').sort({ startsAt: 1 }).limit(4).lean(),
     Notification.find({ recipient: sid }).sort({ createdAt: -1 }).limit(5).lean(),
-    StudyMaterial.find({ course: { $in: cIds } }).populate('course', 'title').sort({ createdAt: -1 }).limit(4).select('title type course createdAt').lean(),
+    StudyMaterial.find({ course: { $in: cIds }, ...studentMaterialFilter(sid) }).populate('course', 'title').sort({ createdAt: -1 }).limit(4).select('title type course createdAt').lean(),
     QuizAttempt.find({ student: sid, kind: 'weekly', status: 'submitted' }).populate('quiz', 'title week').sort({ submittedAt: -1 }).limit(6).lean(),
     Certificate.countDocuments({ student: sid, status: 'issued' }),
   ]);
@@ -64,7 +64,8 @@ router.get('/videos/:id', asyncHandler(async (req, res) => {
   const video = await assertStudentCanUseVideo(req.user._id, mustId(req.params.id));
   const state = await studentCourseState(req.user._id, video.course);
   const idx = state.videos.findIndex((v) => String(v._id) === String(video._id));
-  const quiz = await Quiz.findOne({ video: video._id, status: 'published' }).select('_id title');
+  const rawQuiz = await Quiz.findOne({ video: video._id, status: 'published' }).select('_id title targetType assignedStudents');
+  const quiz = rawQuiz && isStudentAssignedToQuiz(rawQuiz, req.user._id) ? rawQuiz : null;
   const attempts = quiz ? await QuizAttempt.find({ quiz: quiz._id, student: req.user._id, status: 'submitted' }).sort({ attemptNo: 1 }).select('attemptNo marks maxMarks passed submittedAt').lean() : [];
   res.json({
     video: { _id: video._id, title: video.title, chapterTitle: video.chapterTitle, description: video.description, durationSec: video.durationSec, streamUrl: `/api/videos/${video._id}/stream` },

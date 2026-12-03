@@ -14,6 +14,7 @@ import {
   PageLoader, ErrorState, Spinner, useConfirm, useAction, Tabs, Menu, MenuItem, ProgressBar, SectionCard, cx,
 } from '../../components/ui.jsx';
 import { QuestionsEditor, QuizPreview, blankQuestion, validateQuestions, cleanQuestions } from '../../components/QuizEditor.jsx';
+import CommonStudentSelector from '../../components/CommonStudentSelector.jsx';
 import { duration, bytes, fmtDate } from '../../utils/format.js';
 
 const readDuration = (file) =>
@@ -42,191 +43,6 @@ const readDuration = (file) =>
       finish(60);
     }
   });
-
-/* =========================================================================
-   SHARED STUDENT ASSIGNMENT SELECTOR (Matches Live Class UI Pattern)
-   ========================================================================= */
-function StudentAssignmentSelector({ courseId, selectedIds, onChange, disabled = false }) {
-  const [students, setStudents] = useState([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
-  const [search, setSearch] = useState('');
-
-  useEffect(() => {
-    if (!courseId) {
-      setStudents([]);
-      onChange([]);
-      return;
-    }
-    let cancelled = false;
-    setLoading(true);
-    setError('');
-    api.get('/trainer/videos/trainer-students', { courseId })
-      .then((res) => {
-        if (cancelled) return;
-        const list = res?.items || [];
-        setStudents(list);
-        const validSet = new Set(list.map((s) => String(s._id)));
-        onChange((prev) => prev.filter((id) => validSet.has(String(id))));
-      })
-      .catch((e) => {
-        if (cancelled) return;
-        setStudents([]);
-        setError(e.message || 'Could not load assigned students');
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => { cancelled = true; };
-  }, [courseId]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const filteredStudents = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return students;
-    return students.filter((s) =>
-      (s.name || '').toLowerCase().includes(q) ||
-      (s.email || '').toLowerCase().includes(q) ||
-      (s.teamName || '').toLowerCase().includes(q)
-    );
-  }, [students, search]);
-
-  const selectedSet = useMemo(() => new Set(selectedIds.map(String)), [selectedIds]);
-  const selectedStudentsList = useMemo(
-    () => students.filter((s) => selectedSet.has(String(s._id))),
-    [students, selectedSet]
-  );
-
-  const toggleStudent = (id) => {
-    if (disabled) return;
-    const sid = String(id);
-    onChange((prev) => (prev.includes(sid) ? prev.filter((x) => x !== sid) : [...prev, sid]));
-  };
-  const selectAll = () => !disabled && onChange(students.map((s) => String(s._id)));
-  const clearAll = () => !disabled && onChange([]);
-
-  return (
-    <section className="rounded-2xl border border-[#C7E6E5] bg-[#F7FCFC] p-4 shadow-xs">
-      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-        <div>
-          <h3 className="text-sm font-bold text-[#142C3A] flex items-center gap-2">
-            <UserCheck className="h-4 w-4 text-[#078F91]" />
-            Assign Video To Students
-          </h3>
-          <p className="text-xs text-[#647681] mt-0.5">
-            {selectedIds.length} of {students.length} student{students.length === 1 ? '' : 's'} selected
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            onClick={selectAll}
-            disabled={disabled || !students.length || selectedIds.length === students.length}
-            className="btn-ghost btn-sm !text-xs !py-1 !px-2.5 disabled:opacity-40"
-          >
-            <CheckSquare className="h-3.5 w-3.5 text-[#078F91]" /> Select All
-          </button>
-          <button
-            type="button"
-            onClick={clearAll}
-            disabled={disabled || selectedIds.length === 0}
-            className="btn-ghost btn-sm !text-xs !py-1 !px-2.5 text-rose-600 hover:!bg-rose-50 disabled:opacity-40"
-          >
-            <Square className="h-3.5 w-3.5" /> Clear Selection
-          </button>
-        </div>
-      </div>
-
-      {selectedStudentsList.length > 0 && (
-        <div className="flex flex-wrap gap-1.5 mb-3">
-          {selectedStudentsList.map((s) => (
-            <span
-              key={s._id}
-              className="inline-flex items-center gap-1.5 pl-2 pr-1.5 py-1 rounded-full text-xs font-medium bg-white border border-[#9AD3D4] text-[#142C3A] shadow-xs"
-            >
-              <Avatar user={s} size={18} />
-              <span className="max-w-[140px] truncate">{s.name}</span>
-              <button
-                type="button"
-                disabled={disabled}
-                onClick={() => toggleStudent(s._id)}
-                className="p-0.5 rounded-full text-[#647681] hover:text-rose-600 hover:bg-rose-50 transition"
-                aria-label={`Remove ${s.name}`}
-              >
-                <X className="h-3 w-3" />
-              </button>
-            </span>
-          ))}
-        </div>
-      )}
-
-      <div className="relative mb-3">
-        <Search className="h-4 w-4 text-[#647681] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-        <input
-          type="text"
-          className="input !pl-9 !bg-white"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          disabled={disabled}
-          placeholder="Search students by name, email, or team…"
-        />
-      </div>
-
-      {loading ? (
-        <div className="py-6 text-center text-xs text-[#647681] flex items-center justify-center gap-2">
-          <Spinner className="h-4 w-4" /> Loading assigned students…
-        </div>
-      ) : error ? (
-        <p className="text-xs text-rose-600 py-3">{error}</p>
-      ) : filteredStudents.length === 0 ? (
-        <div className="py-6 text-center text-xs text-[#647681] bg-white rounded-xl border border-dashed border-[#DCEBEA]">
-          {students.length === 0
-            ? 'No active students are assigned to your team for this course yet.'
-            : 'No students match your search.'}
-        </div>
-      ) : (
-        <div className="max-h-56 overflow-y-auto scroll-thin grid grid-cols-1 sm:grid-cols-2 gap-2 pr-1">
-          {filteredStudents.map((s) => {
-            const checked = selectedSet.has(String(s._id));
-            return (
-              <label
-                key={s._id}
-                className={cx(
-                  'flex items-center gap-3 p-2.5 rounded-xl border cursor-pointer transition-all select-none',
-                  checked
-                    ? 'border-[#078F91] bg-white ring-1 ring-[#078F91]/30 shadow-xs'
-                    : 'border-[#DCEBEA] bg-white/80 hover:bg-white hover:border-[#9AD3D4]'
-                )}
-              >
-                <input
-                  type="checkbox"
-                  checked={checked}
-                  disabled={disabled}
-                  onChange={() => toggleStudent(s._id)}
-                  className="h-4 w-4 rounded border-[#9AD3D4] text-[#078F91] focus:ring-[#078F91] shrink-0"
-                />
-                <Avatar user={s} size={32} />
-                <div className="min-w-0 flex-1">
-                  <p className="text-xs font-bold text-[#142C3A] truncate">{s.name}</p>
-                  <p className="text-[11px] text-[#647681] truncate">{s.email}</p>
-                  {s.teamName && (
-                    <p className="text-[10px] text-[#078F91] font-medium truncate">{s.teamName}</p>
-                  )}
-                </div>
-              </label>
-            );
-          })}
-        </div>
-      )}
-
-      {!loading && !error && selectedIds.length === 0 && (
-        <p className="text-xs font-medium text-rose-600 mt-2.5 flex items-center gap-1.5">
-          <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-          Select at least one student before saving or publishing this video.
-        </p>
-      )}
-    </section>
-  );
-}
 
 /* =========================================================================
    OPTION 1: INDEPENDENT VIDEO UPLOAD MODAL (NO QUIZ REQUIRED)
@@ -400,11 +216,13 @@ function UploadVideoModal({ courses, defaultCourse, onClose, onDone }) {
           </div>
         )}
 
-        <StudentAssignmentSelector
+        <CommonStudentSelector
           courseId={courseId}
           selectedIds={selectedStudentIds}
           onChange={setSelectedStudentIds}
           disabled={running}
+          title="Assign Video To Students"
+          subtitle="Only selected students will see and play this video."
         />
       </div>
     </Modal>
@@ -439,6 +257,9 @@ function UploadQuizModal({ initial, courses, defaultCourse, onClose, onSaved }) 
 
   const [qs, setQs] = useState(
     initial?.questions?.length ? initial.questions.map((q) => ({ ...q })) : [blankQuestion('single')]
+  );
+  const [assignedStudentIds, setAssignedStudentIds] = useState(() =>
+    Array.isArray(initial?.assignedStudents) ? initial.assignedStudents.map((s) => String(s._id || s)) : []
   );
   const [aiCfg, setAiCfg] = useState({
     selectedVideoIds: [],
@@ -553,6 +374,7 @@ function UploadQuizModal({ initial, courses, defaultCourse, onClose, onSaved }) 
     if (!f.courseId) return toast.error('Select a course');
     if (f.title.trim().length < 2) return toast.error('Enter a quiz title');
     if (Number(f.passMarks) > Number(f.maxMarks)) return toast.error('Pass marks cannot exceed total marks');
+    if (assignedStudentIds.length === 0) return toast.error('Select at least one student for this quiz');
     const err = validateQuestions(qs);
     if (err) return toast.error(err);
 
@@ -566,6 +388,8 @@ function UploadQuizModal({ initial, courses, defaultCourse, onClose, onSaved }) 
       maxMarks: Number(f.maxMarks) || qs.reduce((s, q) => s + (Number(q.marks) || 1), 0),
       passMarks: Number(f.passMarks) || 0,
       maxAttempts: Number(f.maxAttempts) || 1,
+      targetType: 'students',
+      assignedStudentIds,
       source: aiSource === 'transcript' ? 'transcript' : aiCfg.selectedVideoIds.length ? 'video' : 'manual',
       questions: cleanQuestions(qs, true),
     };
@@ -845,6 +669,15 @@ function UploadQuizModal({ initial, courses, defaultCourse, onClose, onSaved }) 
             </Field>
           </div>
 
+          <CommonStudentSelector
+            courseId={f.courseId}
+            selectedIds={assignedStudentIds}
+            onChange={setAssignedStudentIds}
+            disabled={published}
+            title="Assign Quiz To Students"
+            subtitle="Only selected students will see and attempt this quiz."
+          />
+
           <Tabs
             value={tab}
             onChange={setTab}
@@ -875,6 +708,7 @@ function QuizReview({ videoId, initialTab = 'edit', onClose, onChanged }) {
   const [tab, setTab] = useState(initialTab);
   const [totalQuestions, setTotalQuestions] = useState(5);
   const [countInput, setCountInput] = useState('5');
+  const [assignedStudentIds, setAssignedStudentIds] = useState([]);
   const [quizMeta, setQuizMeta] = useState({ title: '', description: '', durationMin: 0 });
   const { data, reload } = useApi(() => api.get(`/trainer/videos/${videoId}`), [videoId]);
 
@@ -888,6 +722,12 @@ function QuizReview({ videoId, initialTab = 'edit', onClose, onChanged }) {
       );
       setTotalQuestions(initialCount);
       setCountInput(String(initialCount));
+      const initialAssigned = data.quiz?.targetType === 'students'
+        ? (data.quiz.assignedStudents || []).map((s) => String(s._id || s))
+        : Array.isArray(data.video?.assignedStudents)
+          ? data.video.assignedStudents.map((s) => String(s._id || s))
+          : [];
+      setAssignedStudentIds(initialAssigned);
       setQuizMeta({
         title: data.quiz?.title || `${data.video.title} – Quiz`,
         description: data.quiz?.description || '',
@@ -952,6 +792,7 @@ function QuizReview({ videoId, initialTab = 'edit', onClose, onChanged }) {
 
   const save = async (silent) => {
     if (!quizMeta.title.trim()) { toast.error('Enter a quiz title'); return null; }
+    if (assignedStudentIds.length === 0) { toast.error('Select at least one student for this video quiz'); return null; }
     if (qs.length !== totalQuestions) {
       toast.error(`Question count (${qs.length}) must match Total Questions (${totalQuestions}).`);
       return null;
@@ -964,6 +805,8 @@ function QuizReview({ videoId, initialTab = 'edit', onClose, onChanged }) {
       durationMin: Math.max(0, Number(quizMeta.durationMin) || 0),
       totalQuestions,
       passMarks: passingMarks,
+      targetType: 'students',
+      assignedStudentIds,
       questions: cleanQuestions(qs),
     };
     const r = await run(
@@ -1078,6 +921,17 @@ function QuizReview({ videoId, initialTab = 'edit', onClose, onChanged }) {
         </Badge>
       </div>
 
+      <div className="mb-4">
+        <CommonStudentSelector
+          courseId={video.course?._id || video.course}
+          selectedIds={assignedStudentIds}
+          onChange={setAssignedStudentIds}
+          disabled={quizPublished}
+          title="Assign Video Quiz To Students"
+          subtitle="Inherits the video's assigned students by default. Changes apply only to this quiz."
+        />
+      </div>
+
       <Tabs
         value={tab}
         onChange={setTab}
@@ -1186,11 +1040,13 @@ function EditVideo({ video, onClose, onSaved }) {
           </Field>
         </div>
 
-        <StudentAssignmentSelector
+        <CommonStudentSelector
           courseId={video.course?._id || video.course}
           selectedIds={selectedStudentIds}
           onChange={setSelectedStudentIds}
           disabled={busy}
+          title="Assign Video To Students"
+          subtitle="Only selected students will see and play this video."
         />
       </div>
     </Modal>

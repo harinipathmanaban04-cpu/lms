@@ -115,7 +115,7 @@ export async function effectiveVideoStudentIds(video) {
 export async function validateVideoAssignedStudents(trainerId, courseId, rawIds) {
   const uniqueRaw = [...new Set((rawIds || []).map(String).filter(Boolean))];
   if (!uniqueRaw.length) {
-    throw new ApiError(400, 'Select at least one student to assign this video');
+    throw new ApiError(400, 'Select at least one student to assign this content');
   }
   for (const id of uniqueRaw) {
     if (!isId(id)) throw new ApiError(400, 'Invalid student ID in selection');
@@ -127,6 +127,35 @@ export async function validateVideoAssignedStudents(trainerId, courseId, rawIds)
     throw new ApiError(403, 'One or more selected students are not assigned to you for this course');
   }
   return uniqueRaw;
+}
+
+export const validateTrainerCourseStudents = validateVideoAssignedStudents;
+
+export function isStudentAssignedToMaterial(material, studentId) {
+  if (!material) return false;
+  if (Array.isArray(material.assignedStudents)) {
+    return material.assignedStudents.some((id) => String(id?._id || id) === String(studentId));
+  }
+  return true;
+}
+
+export function studentMaterialFilter(studentId) {
+  return { $or: [{ assignedStudents: studentId }, { assignedStudents: { $exists: false } }] };
+}
+
+export async function effectiveMaterialStudentIds(material) {
+  if (Array.isArray(material?.assignedStudents)) {
+    return [...new Set(material.assignedStudents.map((id) => String(id?._id || id)).filter(Boolean))];
+  }
+  return studentIdsOfCourse(material.course?._id || material.course);
+}
+
+export function isStudentAssignedToQuiz(quiz, studentId) {
+  if (!quiz) return false;
+  if (quiz.targetType === 'students') {
+    return (quiz.assignedStudents || []).some((id) => String(id?._id || id) === String(studentId));
+  }
+  return true;
 }
 
 /** Returns active students assigned to a trainer for a specific course (with team info). */

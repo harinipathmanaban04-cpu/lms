@@ -7,7 +7,7 @@ import { ApiError, round, pct } from '../utils/http.js';
 import { emitToUser, emitToUsers, emitToAdmins } from './realtime.js';
 import { notifyUsers } from './notify.js';
 import { logActivity } from './activity.js';
-import { assertStudentHasCourse, isStudentAssignedToVideo, studentVideoFilter } from './access.js';
+import { assertStudentHasCourse, isStudentAssignedToVideo, studentVideoFilter, isStudentAssignedToQuiz } from './access.js';
 
 export function videoQuizPassMarks(quiz) {
   const total = quiz?.questions?.length || 0;
@@ -29,13 +29,14 @@ export async function studentCourseState(studentId, courseId) {
   const videos = await publishedSequence(courseId, studentId);
   const progress = await VideoProgress.find({ student: studentId, course: courseId }).lean();
   const byVideo = new Map(progress.map((p) => [String(p.video), p]));
-  const quizzes = await Quiz.find({ video: { $in: videos.map((v) => v._id) } }).select('video status questions version').lean();
+  const quizzes = await Quiz.find({ video: { $in: videos.map((v) => v._id) } }).select('video status questions version targetType assignedStudents').lean();
   const quizByVideo = new Map(quizzes.map((q) => [String(q.video), q]));
   let prevPassed = true;
   const items = videos.map((v) => {
     const p = byVideo.get(String(v._id));
     const q = quizByVideo.get(String(v._id));
-    const hasQuiz = q?.status === 'published' && (q.questions?.length || 0) >= 1;
+    const quizAssigned = q ? isStudentAssignedToQuiz(q, studentId) : false;
+    const hasQuiz = quizAssigned && q?.status === 'published' && (q.questions?.length || 0) >= 1;
     const quizVersion = q?.version || 1;
     const validPass = Boolean(p?.passed) && (!p?.passedQuizVersion || !hasQuiz || p.passedQuizVersion >= quizVersion);
     const locked = !prevPassed;

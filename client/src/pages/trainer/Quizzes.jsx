@@ -44,6 +44,7 @@ import {
   cx,
 } from '../../components/ui.jsx';
 import { QuestionsEditor, QuizPreview, blankQuestion, validateQuestions, cleanQuestions } from '../../components/QuizEditor.jsx';
+import CommonStudentSelector from '../../components/CommonStudentSelector.jsx';
 import { fmtDateTime, toLocalInput, bytes } from '../../utils/format.js';
 
 /* =========================================================================
@@ -66,8 +67,8 @@ function WeeklyEditor({ initial, courses, onClose, onSaved }) {
     maxMarks: initial?.maxMarks || 10,
     passMarks: initial?.passMarks || 4,
     maxAttempts: initial?.maxAttempts || 1,
-    targetType: initial?.targetType || 'all',
-    assignedStudentIds: initial?.assignedStudents?.map((s) => (typeof s === 'object' ? s._id : s)) || [],
+    targetType: 'students',
+    assignedStudentIds: initial?.assignedStudents?.map((s) => (typeof s === 'object' ? String(s._id) : String(s))) || [],
     randomizeQuestions: Boolean(initial?.randomizeQuestions),
     displayResultsImmediate: initial?.displayResultsImmediate !== undefined ? Boolean(initial.displayResultsImmediate) : true,
     availableFrom: initial?.availableFrom ? toLocalInput(initial.availableFrom) : '',
@@ -75,34 +76,14 @@ function WeeklyEditor({ initial, courses, onClose, onSaved }) {
   });
   const [qs, setQs] = useState(initial?.questions?.map((q) => ({ ...q })) || []);
   const [g, setG] = useState({ topic: '', count: 10, videoIds: [] });
-  const [studentSearch, setStudentSearch] = useState('');
 
   const vids = useApi(() => api.get('/trainer/videos', { course: f.courseId }), [f.courseId]);
-  const courseDetail = useApi(() => (f.courseId ? api.get(`/trainer/courses/${f.courseId}`) : Promise.resolve(null)), [f.courseId]);
-  const courseStudents = courseDetail.data?.students || [];
   const courseVideos = vids.data?.items || [];
   const chapters = [...new Set(courseVideos.map((v) => v.chapterTitle).filter(Boolean))];
 
   const set = (k) => (e) => setF((s) => ({ ...s, [k]: e.target.value }));
   const setBool = (k) => (e) => setF((s) => ({ ...s, [k]: e.target.checked }));
   const published = initial?.status === 'published';
-
-  const toggleStudent = (sid) => {
-    setF((s) => ({
-      ...s,
-      assignedStudentIds: s.assignedStudentIds.includes(sid)
-        ? s.assignedStudentIds.filter((x) => x !== sid)
-        : [...s.assignedStudentIds, sid],
-    }));
-  };
-
-  const selectAllStudents = () => {
-    setF((s) => ({ ...s, assignedStudentIds: courseStudents.map((st) => st._id) }));
-  };
-
-  const deselectAllStudents = () => {
-    setF((s) => ({ ...s, assignedStudentIds: [] }));
-  };
 
   const body = () => ({
     title: f.title.trim(),
@@ -113,8 +94,8 @@ function WeeklyEditor({ initial, courses, onClose, onSaved }) {
     maxMarks: Number(f.maxMarks),
     passMarks: Number(f.passMarks),
     maxAttempts: Number(f.maxAttempts),
-    targetType: f.targetType,
-    assignedStudentIds: f.targetType === 'students' ? f.assignedStudentIds : [],
+    targetType: 'students',
+    assignedStudentIds: f.assignedStudentIds,
     randomizeQuestions: f.randomizeQuestions,
     displayResultsImmediate: f.displayResultsImmediate,
     availableFrom: f.availableFrom ? new Date(f.availableFrom).toISOString() : null,
@@ -125,7 +106,7 @@ function WeeklyEditor({ initial, courses, onClose, onSaved }) {
   const check = () => {
     if (f.title.trim().length < 2) return 'Enter a quiz title';
     if (Number(f.passMarks) > Number(f.maxMarks)) return 'Pass marks cannot exceed maximum marks';
-    if (f.targetType === 'students' && !f.assignedStudentIds.length) return 'Select at least one student or choose all students';
+    if (!f.assignedStudentIds.length) return 'Select at least one student for this weekly quiz';
     return qs.length ? validateQuestions(qs) : '';
   };
 
@@ -174,12 +155,6 @@ function WeeklyEditor({ initial, courses, onClose, onSaved }) {
       setGen(false);
     }
   };
-
-  const filteredStudents = courseStudents.filter(
-    (st) =>
-      st.name?.toLowerCase().includes(studentSearch.toLowerCase()) ||
-      st.email?.toLowerCase().includes(studentSearch.toLowerCase())
-  );
 
   return (
     <Modal
@@ -247,46 +222,19 @@ function WeeklyEditor({ initial, courses, onClose, onSaved }) {
           </div>
 
           {/* Student Targeting */}
-          <div>
-            <label className="text-xs font-bold uppercase tracking-wider text-[#526B78] block mb-1.5">Assign Quiz To</label>
-            <div className="flex gap-4 mb-2">
-              <label className="flex items-center gap-2 text-sm text-[#142C3A] cursor-pointer">
-                <input type="radio" name="quizTargetType" checked={f.targetType === 'all'} onChange={() => setF((s) => ({ ...s, targetType: 'all' }))} disabled={published} />
-                <span>All enrolled students in course ({courseStudents.length})</span>
-              </label>
-              <label className="flex items-center gap-2 text-sm text-[#142C3A] cursor-pointer">
-                <input type="radio" name="quizTargetType" checked={f.targetType === 'students'} onChange={() => setF((s) => ({ ...s, targetType: 'students' }))} disabled={published} />
-                <span>Select specific students ({f.assignedStudentIds.length} selected)</span>
-              </label>
-            </div>
-
-            {f.targetType === 'students' && (
-              <div className="border border-[#DFECEB] rounded-xl p-3 bg-[#F1FAF9] space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <input
-                    type="text"
-                    className="input text-xs py-1.5 flex-1"
-                    placeholder="Search students by name or email..."
-                    value={studentSearch}
-                    onChange={(e) => setStudentSearch(e.target.value)}
-                  />
-                  <div className="flex gap-1.5">
-                    <button type="button" className="btn-soft btn-sm text-xs py-1" onClick={selectAllStudents} disabled={published}>Select All</button>
-                    <button type="button" className="btn-ghost btn-sm text-xs py-1" onClick={deselectAllStudents} disabled={published}>Deselect All</button>
-                  </div>
-                </div>
-                <div className="max-h-36 overflow-y-auto scroll-thin divide-y divide-[#DFECEB] border-t border-[#DFECEB]">
-                  {filteredStudents.map((st) => (
-                    <label key={st._id} className="flex items-center justify-between py-1.5 px-2 hover:bg-[#E6F5F4] rounded cursor-pointer text-sm text-[#142B38]">
-                      <span className="truncate">{st.name} <span className="text-xs text-[#667984]">({st.email})</span></span>
-                      <input type="checkbox" checked={f.assignedStudentIds.includes(st._id)} onChange={() => toggleStudent(st._id)} disabled={published} />
-                    </label>
-                  ))}
-                  {!filteredStudents.length && <p className="text-xs text-[#667984] p-2 text-center">No students found.</p>}
-                </div>
-              </div>
-            )}
-          </div>
+          <CommonStudentSelector
+            courseId={f.courseId}
+            selectedIds={f.assignedStudentIds}
+            onChange={(updater) =>
+              setF((s) => ({
+                ...s,
+                assignedStudentIds: typeof updater === 'function' ? updater(s.assignedStudentIds) : updater,
+              }))
+            }
+            disabled={published}
+            title="Assign Weekly Quiz To Students"
+            subtitle="Only selected students will see and attempt this weekly quiz."
+          />
 
           {/* Additional Options */}
           <div className="flex flex-wrap gap-6 pt-2 border-t border-[#DFECEB]">
@@ -410,46 +358,29 @@ function AssignmentEditor({ initial, courses, onClose, onSaved }) {
   const [deadline, setDeadline] = useState(initial?.deadline ? toLocalInput(initial.deadline) : '');
   const [maxMarks, setMaxMarks] = useState(initial?.maxMarks || 100);
   const [passingMarks, setPassingMarks] = useState(initial?.passingMarks || 40);
-  const [targetType, setTargetType] = useState(initial?.targetType || 'all');
   const [assignedStudentIds, setAssignedStudentIds] = useState(
-    initial?.assignedStudents?.map((s) => (typeof s === 'object' ? s._id : s)) || []
+    initial?.assignedStudents?.map((s) => (typeof s === 'object' ? String(s._id) : String(s))) || []
   );
   const [allowedFormats, setAllowedFormats] = useState(initial?.allowedFormats || ['file', 'link', 'text']);
   const [allowResubmission, setAllowResubmission] = useState(
     initial?.allowResubmission !== undefined ? Boolean(initial.allowResubmission) : true
   );
   const [allowLateSubmission, setAllowLateSubmission] = useState(Boolean(initial?.allowLateSubmission));
-  const [studentSearch, setStudentSearch] = useState('');
   const [files, setFiles] = useState([]);
   const fileInputRef = useRef(null);
 
-  // Load students and videos for selected course
-  const courseDetail = useApi(() => (courseId ? api.get(`/trainer/courses/${courseId}`) : Promise.resolve(null)), [courseId]);
   const vids = useApi(() => (courseId ? api.get('/trainer/videos', { course: courseId }) : Promise.resolve(null)), [courseId]);
-  const courseStudents = courseDetail.data?.students || [];
   const chapters = [...new Set((vids.data?.items || []).map((v) => v.chapterTitle).filter(Boolean))];
 
   const toggleFormat = (f) => {
     setAllowedFormats((prev) => (prev.includes(f) ? (prev.length > 1 ? prev.filter((x) => x !== f) : prev) : [...prev, f]));
   };
 
-  const toggleStudent = (sid) => {
-    setAssignedStudentIds((prev) => (prev.includes(sid) ? prev.filter((id) => id !== sid) : [...prev, sid]));
-  };
-
-  const selectAllStudents = () => {
-    setAssignedStudentIds(courseStudents.map((st) => st._id));
-  };
-
-  const deselectAllStudents = () => {
-    setAssignedStudentIds([]);
-  };
-
   const handleSave = async (publish = false) => {
     if (!title.trim()) return toast.error('Assignment title is required');
     if (!courseId) return toast.error('Select a course');
     if (Number(passingMarks) > Number(maxMarks)) return toast.error('Passing marks cannot exceed maximum marks');
-    if (targetType === 'students' && !assignedStudentIds.length) return toast.error('Select at least one student or choose all students');
+    if (!assignedStudentIds.length) return toast.error('Select at least one student for this assignment');
 
     setBusy(true);
     try {
@@ -462,7 +393,7 @@ function AssignmentEditor({ initial, courses, onClose, onSaved }) {
       if (deadline) fd.append('deadline', new Date(deadline).toISOString());
       fd.append('maxMarks', String(maxMarks));
       fd.append('passingMarks', String(passingMarks));
-      fd.append('targetType', targetType);
+      fd.append('targetType', 'students');
       fd.append('allowedFormats', allowedFormats.join(','));
       fd.append('assignedStudentIds', JSON.stringify(assignedStudentIds));
       fd.append('allowResubmission', String(allowResubmission));
@@ -491,12 +422,6 @@ function AssignmentEditor({ initial, courses, onClose, onSaved }) {
       setBusy(false);
     }
   };
-
-  const filteredStudents = courseStudents.filter(
-    (st) =>
-      st.name?.toLowerCase().includes(studentSearch.toLowerCase()) ||
-      st.email?.toLowerCase().includes(studentSearch.toLowerCase())
-  );
 
   return (
     <Modal
@@ -577,46 +502,14 @@ function AssignmentEditor({ initial, courses, onClose, onSaved }) {
           </div>
         </div>
 
-        <div>
-          <label className="text-xs font-bold uppercase tracking-wider text-[#526B78] block mb-1.5">Assign To</label>
-          <div className="flex gap-4 mb-2">
-            <label className="flex items-center gap-2 text-sm text-[#142C3A] cursor-pointer">
-              <input type="radio" name="targetType" checked={targetType === 'all'} onChange={() => setTargetType('all')} />
-              <span>All students in course ({courseStudents.length})</span>
-            </label>
-            <label className="flex items-center gap-2 text-sm text-[#142C3A] cursor-pointer">
-              <input type="radio" name="targetType" checked={targetType === 'students'} onChange={() => setTargetType('students')} />
-              <span>Select specific students ({assignedStudentIds.length} selected)</span>
-            </label>
-          </div>
-
-          {targetType === 'students' && (
-            <div className="border border-[#DFECEB] rounded-xl p-3 bg-[#F1FAF9] space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <input
-                  type="text"
-                  className="input text-xs py-1.5 flex-1"
-                  placeholder="Search students by name or email..."
-                  value={studentSearch}
-                  onChange={(e) => setStudentSearch(e.target.value)}
-                />
-                <div className="flex gap-1.5">
-                  <button type="button" className="btn-soft btn-sm text-xs py-1" onClick={selectAllStudents}>Select All</button>
-                  <button type="button" className="btn-ghost btn-sm text-xs py-1" onClick={deselectAllStudents}>Deselect All</button>
-                </div>
-              </div>
-              <div className="max-h-40 overflow-y-auto scroll-thin divide-y divide-[#DFECEB] border-t border-[#DFECEB]">
-                {filteredStudents.map((st) => (
-                  <label key={st._id} className="flex items-center justify-between py-1.5 px-2 hover:bg-[#E6F5F4] rounded cursor-pointer text-sm text-[#142B38]">
-                    <span className="truncate">{st.name} <span className="text-xs text-[#667984]">({st.email})</span></span>
-                    <input type="checkbox" checked={assignedStudentIds.includes(st._id)} onChange={() => toggleStudent(st._id)} />
-                  </label>
-                ))}
-                {!filteredStudents.length && <p className="text-xs text-[#667984] p-2 text-center">No students found.</p>}
-              </div>
-            </div>
-          )}
-        </div>
+        <CommonStudentSelector
+          courseId={courseId}
+          selectedIds={assignedStudentIds}
+          onChange={setAssignedStudentIds}
+          disabled={busy}
+          title="Assign Assignment To Students"
+          subtitle="Only selected students can view and submit this assignment."
+        />
 
         {/* Resubmission & Late Settings */}
         <div className="flex flex-wrap gap-6 pt-2 border-t border-[#DFECEB]">
