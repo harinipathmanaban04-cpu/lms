@@ -79,16 +79,33 @@ function loadJitsi(scriptUrl, domain, timeoutMs = 15000) {
   return promise;
 }
 
+const MEETING_PHASE = {
+  INITIALIZING: 'INITIALIZING',
+  READY: 'READY',
+  JOINED: 'JOINED',
+  LEAVING: 'LEAVING',
+  DISPOSED: 'DISPOSED',
+  REINITIALIZING: 'REINITIALIZING',
+};
+
 export function JitsiRoom({ cls, domain, student, onClose }) {
   const { user } = useAuth();
   const toast = useToast();
-  const box = useRef(null);
-  const apiRef = useRef(null);
-  const [state, setState] = useState('loading');
+  const jitsiContainerRef = useRef(null);
+  const sessionRef = useRef(null);
+  const phaseRef = useRef(MEETING_PHASE.INITIALIZING);
+  const generationRef = useRef(0);
+  const disposePromiseRef = useRef(null);
+  const [phase, setPhase] = useState(MEETING_PHASE.INITIALIZING);
   const [errorMsg, setErrorMsg] = useState('');
   const [tabUrl, setTabUrl] = useState(cls.meetingLink || '');
   const [attempt, setAttempt] = useState(0);
   const joined = useRef(false);
+
+  const setLifecycle = (nextPhase) => {
+    phaseRef.current = nextPhase;
+    setPhase(nextPhase);
+  };
 
   const markJoin = async () => {
     if (!student) return true;
@@ -127,6 +144,91 @@ export function JitsiRoom({ cls, domain, student, onClose }) {
     }
   };
 
+  const disposeSession = (targetSession = sessionRef.current) => {
+    if (!targetSession || targetSession.disposed) {
+      if (sessionRef.current === targetSession) sessionRef.current = null;
+      return Promise.resolve();
+    }
+    if (disposePromiseRef.current) {
+      return disposePromiseRef.current;
+    }
+
+    targetSession.disposed = true;
+    const { api: jitsiApi, listeners } = targetSession;
+
+    const task = Promise.resolve()
+      .then(() => {
+        if (jitsiApi && Array.isArray(listeners) && typeof jitsiApi.removeEventListener === 'function') {
+          for (const [eventName, handler] of listeners) {
+            try {
+              jitsiApi.removeEventListener(eventName, handler);
+            } catch (err) {
+              console.warn(`[JitsiRoom] Failed to remove ${eventName} listener:`, err);
+            }
+          }
+          targetSession.listeners = [];
+        }
+        if (jitsiApi && typeof jitsiApi.dispose === 'function') {
+          try {
+            jitsiApi.dispose();
+          } catch (err) {
+            console.error('[JitsiRoom] Failed to dispose Jitsi instance:', err);
+          }
+        }
+        if (sessionRef.current === targetSession) {
+          sessionRef.current = null;
+        }
+      })
+      .finally(() => {
+        disposePromiseRef.current = null;
+      });
+
+    disposePromiseRef.current = task;
+    return task;
+  };
+
+  const leaveMeeting = async ({ sendHangup = false } = {}) => {
+    if (phaseRef.current === MEETING_PHASE.LEAVING || phaseRef.current === MEETING_PHASE.DISPOSED) {
+      return;
+    }
+    generationRef.current += 1;
+    setLifecycle(MEETING_PHASE.LEAVING);
+
+    const active = sessionRef.current;
+    if (sendHangup && active && !active.disposed && typeof active.api?.executeCommand === 'function') {
+      try {
+        if (typeof active.api.removeEventListener === 'function') {
+          for (const [eventName, handler] of active.listeners || []) {
+            active.api.removeEventListener(eventName, handler);
+          }
+          active.listeners = [];
+        }
+        active.api.executeCommand('hangup');
+      } catch (err) {
+        console.warn('[JitsiRoom] Hangup command failed during leave:', err);
+      }
+    }
+
+    markLeave();
+    await disposeSession(active);
+    setLifecycle(MEETING_PHASE.DISPOSED);
+    onClose();
+  };
+
+  const handleRetry = async () => {
+    if (
+      phaseRef.current === MEETING_PHASE.INITIALIZING ||
+      phaseRef.current === MEETING_PHASE.REINITIALIZING ||
+      phaseRef.current === MEETING_PHASE.LEAVING
+    ) {
+      return;
+    }
+    setErrorMsg('');
+    setLifecycle(MEETING_PHASE.REINITIALIZING);
+    await disposeSession();
+    setAttempt((a) => a + 1);
+  };
+
   useEffect(() => {
     const prev = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
@@ -162,49 +264,44 @@ export function JitsiRoom({ cls, domain, student, onClose }) {
   }, [cls._id, student]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    let dead = false;
-    let instance = null;
-    const container = box.current;
-
-    const cleanupInstance = () => {
-      const target = instance || apiRef.current;
-      if (!target) return;
-      try {
-        if (typeof target.dispose === 'function') target.dispose();
-      } catch (err) {
-        console.error('[JitsiRoom] Failed to dispose Jitsi instance:', err);
-      }
-      if (apiRef.current === target) apiRef.current = null;
-      instance = null;
-      if (container) container.innerHTML = '';
-    };
+    const gen = ++generationRef.current;
+    let localSession = null;
+    const isStale = () => gen !== generationRef.current || Boolean(localSession?.disposed);
 
     const handleJoined = async () => {
-      if (dead) return;
-      setState('live');
+      if (isStale()) return;
+      setLifecycle(MEETING_PHASE.JOINED);
       const ok = await markJoin();
-      if (!ok && !dead) {
-        cleanupInstance();
-        onClose();
+      if (!ok && !isStale()) {
+        await leaveMeeting({ sendHangup: true });
       }
     };
+
     const handleLeft = () => {
-      markLeave();
-      if (!dead) {
-        cleanupInstance();
-        onClose();
-      }
+      if (isStale()) return;
+      void leaveMeeting({ sendHangup: false });
     };
+
     const handleError = (err) => {
+      if (isStale()) return;
       console.error('[JitsiRoom] Jitsi runtime error:', err);
     };
 
     (async () => {
       try {
-        setState('loading');
         setErrorMsg('');
+        setLifecycle(attempt > 0 ? MEETING_PHASE.REINITIALIZING : MEETING_PHASE.INITIALIZING);
+
+        if (disposePromiseRef.current) {
+          await disposePromiseRef.current;
+        }
+        if (sessionRef.current && !sessionRef.current.disposed) {
+          await disposeSession(sessionRef.current);
+        }
+        if (gen !== generationRef.current) return;
+
         const tok = await api.post(`/live/${cls._id}/token`);
-        if (dead) return;
+        if (gen !== generationRef.current) return;
 
         const activeDomain = tok.domain || domain || '8x8.vc';
         const activeRoom = tok.roomName || cls.roomName;
@@ -217,19 +314,24 @@ export function JitsiRoom({ cls, domain, student, onClose }) {
         setTabUrl(activeTabUrl);
 
         await loadJitsi(tok.scriptUrl, activeDomain);
-        if (dead || !box.current) return;
+        if (gen !== generationRef.current) return;
+
+        const container = jitsiContainerRef.current;
+        if (!container || !document.body.contains(container)) return;
 
         if (typeof window.JitsiMeetExternalAPI !== 'function') {
           throw new Error('Jitsi Meet API is unavailable in this browser.');
         }
 
-        cleanupInstance();
-        box.current.innerHTML = '';
+        // Only Jitsi owns children inside jitsiContainerRef; clear any leftover orphan iframe safely before creating a fresh one.
+        if (container.children.length > 0) {
+          container.replaceChildren();
+        }
 
-        instance = new window.JitsiMeetExternalAPI(activeDomain, {
+        const instance = new window.JitsiMeetExternalAPI(activeDomain, {
           roomName: activeRoom,
           ...(tok.jwt ? { jwt: tok.jwt } : {}),
-          parentNode: box.current,
+          parentNode: container,
           width: '100%',
           height: '100%',
           userInfo: { displayName: user?.name || 'Participant', email: user?.email || '' },
@@ -246,9 +348,21 @@ export function JitsiRoom({ cls, domain, student, onClose }) {
             SHOW_JITSI_WATERMARK: false,
           },
         });
-        apiRef.current = instance;
 
-        const iframe = box.current.querySelector('iframe');
+        localSession = {
+          api: instance,
+          generation: gen,
+          listeners: [],
+          disposed: false,
+        };
+        sessionRef.current = localSession;
+
+        if (gen !== generationRef.current) {
+          await disposeSession(localSession);
+          return;
+        }
+
+        const iframe = container.querySelector('iframe');
         if (iframe) {
           iframe.setAttribute('allow', 'camera; microphone; display-capture; autoplay; clipboard-write; encrypted-media; fullscreen');
         }
@@ -256,16 +370,24 @@ export function JitsiRoom({ cls, domain, student, onClose }) {
         if (typeof instance?.addEventListener !== 'function') {
           throw new Error('Jitsi meeting instance did not expose addEventListener.');
         }
-        instance.addEventListener('videoConferenceJoined', handleJoined);
-        instance.addEventListener('videoConferenceLeft', handleLeft);
-        instance.addEventListener('readyToClose', handleLeft);
-        instance.addEventListener('errorOccurred', handleError);
 
-        setState('live');
+        const events = [
+          ['videoConferenceJoined', handleJoined],
+          ['videoConferenceLeft', handleLeft],
+          ['readyToClose', handleLeft],
+          ['errorOccurred', handleError],
+        ];
+        for (const [eventName, handler] of events) {
+          instance.addEventListener(eventName, handler);
+          localSession.listeners.push([eventName, handler]);
+        }
+
+        setLifecycle(MEETING_PHASE.READY);
       } catch (e) {
-        if (dead) return;
+        if (gen !== generationRef.current) return;
         console.error('[JitsiRoom] Initialization error:', e);
-        setState('error');
+        await disposeSession(localSession || sessionRef.current);
+        setLifecycle(MEETING_PHASE.DISPOSED);
         setErrorMsg(e?.message || 'Unable to connect to the JaaS live classroom.');
         toast.error(e?.message || 'Unable to join live class');
       }
@@ -284,9 +406,7 @@ export function JitsiRoom({ cls, domain, student, onClose }) {
               ? 'This live class was removed.'
               : 'This live class has ended.'
         );
-        markLeave();
-        cleanupInstance();
-        onClose();
+        void leaveMeeting({ sendHangup: true });
       }
     };
     s?.on('connect', re);
@@ -298,36 +418,36 @@ export function JitsiRoom({ cls, domain, student, onClose }) {
       if (msLeft > 0) {
         endTimer = setTimeout(() => {
           toast.info('Scheduled class end time reached. Closing classroom.');
-          markLeave();
-          cleanupInstance();
-          onClose();
+          void leaveMeeting({ sendHangup: true });
         }, msLeft + 500);
       }
     }
 
     return () => {
-      dead = true;
+      generationRef.current += 1;
       clearTimeout(endTimer);
       s?.off('connect', re);
       s?.off('liveclass:changed', onClassChanged);
-      const target = instance || apiRef.current;
-      if (target && typeof target.removeEventListener === 'function') {
-        try {
-          target.removeEventListener('videoConferenceJoined', handleJoined);
-          target.removeEventListener('videoConferenceLeft', handleLeft);
-          target.removeEventListener('readyToClose', handleLeft);
-          target.removeEventListener('errorOccurred', handleError);
-        } catch {}
-      }
-      cleanupInstance();
+      void disposeSession(localSession || sessionRef.current);
       markLeave();
     };
   }, [cls._id, attempt]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const isBusyOverlay =
+    phase === MEETING_PHASE.INITIALIZING ||
+    phase === MEETING_PHASE.REINITIALIZING ||
+    phase === MEETING_PHASE.LEAVING;
+  const isErrorOverlay = phase === MEETING_PHASE.DISPOSED && Boolean(errorMsg);
+
   return createPortal(
     <div className="fixed inset-0 z-[9999] w-full h-[100dvh] bg-ink-950 flex flex-col overflow-hidden animate-fadeIn">
       <header className="h-14 px-4 sm:px-6 flex items-center gap-3 text-white bg-ink-900 border-b border-white/10 shrink-0 z-10">
-        <span className="h-2.5 w-2.5 rounded-full bg-coral-500 animate-pulse shrink-0" />
+        <span
+          className={cx(
+            'h-2.5 w-2.5 rounded-full shrink-0',
+            phase === MEETING_PHASE.JOINED ? 'bg-emerald-400 animate-pulse' : 'bg-coral-500 animate-pulse'
+          )}
+        />
         <p className="font-semibold text-sm sm:text-base truncate">{cls.title}</p>
         <span className="text-xs text-white/50 hidden sm:block truncate max-w-[200px]">{cls.course?.title}</span>
         {student && <Badge tone="green" className="ml-2 shrink-0">Attendance recording</Badge>}
@@ -340,22 +460,40 @@ export function JitsiRoom({ cls, domain, student, onClose }) {
           <a className="btn-ghost btn-sm !bg-white/10 !text-white !border-white/20 hover:!bg-white/20" href={tabUrl} target="_blank" rel="noreferrer" title="Open meeting in a new tab">
             <ExternalLink className="h-3.5 w-3.5" />New tab
           </a>
-          <button className="btn-accent btn-sm" onClick={() => { markLeave(); onClose(); }}>
-            <LogOut className="h-3.5 w-3.5" />Leave class
+          <button
+            type="button"
+            className="btn-accent btn-sm"
+            disabled={phase === MEETING_PHASE.LEAVING}
+            onClick={() => { void leaveMeeting({ sendHangup: true }); }}
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            {phase === MEETING_PHASE.LEAVING ? 'Leaving…' : 'Leave class'}
           </button>
         </div>
       </header>
-      <div className="flex-1 w-full h-[calc(100vh-3.5rem)] min-h-0 relative bg-black overflow-hidden [&>iframe]:w-full [&>iframe]:h-full [&>iframe]:border-0 [&>iframe]:block" ref={box}>
-        {state === 'loading' && (
-          <div className="absolute inset-0 grid place-items-center text-white/80 gap-2">
+      <div className="flex-1 w-full h-[calc(100vh-3.5rem)] min-h-0 relative bg-black overflow-hidden">
+        {/* Dedicated empty container owned exclusively by Jitsi External API */}
+        <div
+          ref={jitsiContainerRef}
+          className="w-full h-full [&>iframe]:w-full [&>iframe]:h-full [&>iframe]:border-0 [&>iframe]:block"
+        />
+        {/* Sibling React-owned overlays so React never shares a parentNode with Jitsi's iframe */}
+        {isBusyOverlay && (
+          <div className="absolute inset-0 grid place-items-center text-white/80 gap-2 bg-black/80 z-10">
             <div className="flex flex-col items-center gap-2">
               <Spinner className="h-8 w-8 !text-white" />
-              <p className="text-xs font-medium text-white/70">Connecting to JaaS live classroom…</p>
+              <p className="text-xs font-medium text-white/70">
+                {phase === MEETING_PHASE.LEAVING
+                  ? 'Leaving classroom and saving attendance…'
+                  : phase === MEETING_PHASE.REINITIALIZING
+                    ? 'Reconnecting to JaaS live classroom…'
+                    : 'Connecting to JaaS live classroom…'}
+              </p>
             </div>
           </div>
         )}
-        {state === 'error' && (
-          <div className="absolute inset-0 grid place-items-center text-center text-white/80 p-6">
+        {isErrorOverlay && (
+          <div className="absolute inset-0 grid place-items-center text-center text-white/80 p-6 bg-black/90 z-10">
             <div>
               <p className="font-semibold text-lg">The embedded meeting could not be loaded.</p>
               {errorMsg && <p className="text-xs text-rose-300 mt-1.5 max-w-md mx-auto">{errorMsg}</p>}
@@ -363,7 +501,8 @@ export function JitsiRoom({ cls, domain, student, onClose }) {
                 <button
                   type="button"
                   className="btn-soft"
-                  onClick={() => { setErrorMsg(''); setState('loading'); setAttempt((a) => a + 1); }}
+                  disabled={isBusyOverlay}
+                  onClick={() => { void handleRetry(); }}
                 >
                   Retry
                 </button>
@@ -838,6 +977,7 @@ export default function LiveClasses({ role }) {
   const [cancelTarget, setCancelTarget] = useState(null);
   const [detailsTarget, setDetailsTarget] = useState(null);
   const [room, setRoom] = useState(null);
+  const [joiningId, setJoiningId] = useState(null);
   const [filters, setFilters] = useState({ course: '', trainer: '' });
   const { data, loading, error, reload } = useApi(() => api.get('/live', { course: filters.course, trainer: filters.trainer, order: tab === 'past' ? 'desc' : 'asc' }), [filters.course, filters.trainer, tab], { events: ['liveclass:changed', 'attendance:update', 'attendance:finalized'] });
   const courses = useApi(() => (role === 'trainer' ? api.get('/trainer/courses') : role === 'admin' ? api.get('/admin/courses') : Promise.resolve({ items: [] })), []);
@@ -883,7 +1023,19 @@ export default function LiveClasses({ role }) {
       toast.error(e.message || 'Could not end class');
     }
   };
-  const start = async (c) => { try { const r = await api.post(`/live/${c._id}/start`); setRoom({ cls: c, domain: r.jitsiDomain }); reload(); } catch (e) { toast.error(e.message); } };
+  const start = async (c) => {
+    if (joiningId || room) return;
+    setJoiningId(c._id);
+    try {
+      const r = await api.post(`/live/${c._id}/start`);
+      setRoom({ cls: c, domain: r.jitsiDomain });
+      reload();
+    } catch (e) {
+      toast.error(e.message);
+    } finally {
+      setJoiningId(null);
+    }
+  };
   const title = role === 'admin' ? 'Timetable' : 'Live classes';
 
   return (
@@ -1125,8 +1277,11 @@ export default function LiveClasses({ role }) {
                     {role === 'student' && c.status !== 'cancelled' && c.status !== 'completed' && (
                       c.canJoin || c.status === 'live' ? (
                         <button
-                          className="btn-primary btn-sm flex items-center gap-1.5 font-bold bg-gradient-to-r from-[#078F91] to-[#FF704B] text-white shadow-xs"
-                          onClick={() => setRoom({ cls: c, domain: data.jitsiDomain, student: true })}
+                          className="btn-primary btn-sm flex items-center gap-1.5 font-bold bg-gradient-to-r from-[#078F91] to-[#FF704B] text-white shadow-xs disabled:opacity-60"
+                          disabled={Boolean(room || joiningId)}
+                          onClick={() => {
+                            if (!room && !joiningId) setRoom({ cls: c, domain: data.jitsiDomain, student: true });
+                          }}
                         >
                           <PlayCircle className="h-4 w-4" />
                           {c.status === 'live' ? 'Join now' : 'Join class'}
@@ -1140,11 +1295,12 @@ export default function LiveClasses({ role }) {
 
                     {role === 'trainer' && ['scheduled', 'live'].includes(c.status) && (
                       <button
-                        className="btn-primary btn-sm flex items-center gap-1.5 font-bold bg-gradient-to-r from-[#078F91] to-[#FF704B] text-white shadow-xs"
+                        className="btn-primary btn-sm flex items-center gap-1.5 font-bold bg-gradient-to-r from-[#078F91] to-[#FF704B] text-white shadow-xs disabled:opacity-60"
+                        disabled={Boolean(room || joiningId)}
                         onClick={() => start(c)}
                       >
                         <Video className="h-4 w-4" />
-                        {c.status === 'live' ? 'Rejoin class' : 'Start class'}
+                        {joiningId === c._id ? 'Opening…' : c.status === 'live' ? 'Rejoin class' : 'Start class'}
                       </button>
                     )}
 
@@ -1207,7 +1363,7 @@ export default function LiveClasses({ role }) {
       {viewStudents && <SelectedStudentsModal cls={viewStudents} onClose={() => setViewStudents(null)} />}
       {cancelTarget && <CancelClassModal cls={cancelTarget} onClose={() => setCancelTarget(null)} onCancelled={reload} />}
       {detailsTarget && <ClassDetailsModal cls={detailsTarget} role={role} onClose={() => setDetailsTarget(null)} onOpenAttendance={(c) => setAtt(c)} />}
-      {room && <JitsiRoom cls={room.cls} domain={room.domain} student={room.student} onClose={() => { setRoom(null); reload(); }} />}
+      {room && <JitsiRoom key={room.cls._id} cls={room.cls} domain={room.domain} student={room.student} onClose={() => { setRoom(null); reload(); }} />}
     </>
   );
 }
