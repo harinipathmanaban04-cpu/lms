@@ -11,26 +11,61 @@ import CommonStudentSelector from '../../components/CommonStudentSelector.jsx';
 import { fmtDate, fmtTime, humanSeconds } from '../../utils/format.js';
 
 /* ---------------------------------------------------------------- JaaS (8x8.vc) Meet embed */
+const jitsiScriptPromises = new Map();
+
 function loadJitsi(scriptUrl, domain) {
   const src = scriptUrl || `https://${domain}/external_api.js`;
-  if (window.JitsiMeetExternalAPI && window.__jitsiScriptUrl === src) return Promise.resolve();
-  return new Promise((resolve, reject) => {
-    const s = document.createElement('script');
-    s.src = src;
-    s.async = true;
-    s.onload = () => { window.__jitsiScriptUrl = src; resolve(); };
-    s.onerror = () => reject(new Error(`Could not load the JaaS meeting service (${domain}). Use “New tab” instead.`));
-    document.body.appendChild(s);
+  if (typeof window.JitsiMeetExternalAPI === 'function' && window.__jitsiScriptUrl === src) {
+    return Promise.resolve();
+  }
+  if (jitsiScriptPromises.has(src)) {
+    return jitsiScriptPromises.get(src);
+  }
+  const promise = new Promise((resolve, reject) => {
+    const existing = document.querySelector(`script[src="${src}"]`);
+    if (existing && typeof window.JitsiMeetExternalAPI === 'function') {
+      window.__jitsiScriptUrl = src;
+      resolve();
+      return;
+    }
+    const s = existing || document.createElement('script');
+    if (!existing) {
+      s.src = src;
+      s.async = true;
+    }
+    const onLoad = () => {
+      if (typeof window.JitsiMeetExternalAPI !== 'function') {
+        jitsiScriptPromises.delete(src);
+        reject(new Error(`Jitsi External API did not initialize from ${domain}.`));
+        return;
+      }
+      window.__jitsiScriptUrl = src;
+      resolve();
+    };
+    const onError = () => {
+      jitsiScriptPromises.delete(src);
+      if (!existing && s.parentNode) s.parentNode.removeChild(s);
+      reject(new Error(`Could not load the JaaS meeting service (${domain}). Use “New tab” instead.`));
+    };
+    s.addEventListener('load', onLoad, { once: true });
+    s.addEventListener('error', onError, { once: true });
+    if (!existing) {
+      document.body.appendChild(s);
+    }
   });
+  jitsiScriptPromises.set(src, promise);
+  return promise;
 }
 
 export function JitsiRoom({ cls, domain, student, onClose }) {
   const { user } = useAuth();
   const toast = useToast();
   const box = useRef(null);
+  const apiRef = useRef(null);
   const [state, setState] = useState('loading');
   const [errorMsg, setErrorMsg] = useState('');
   const [tabUrl, setTabUrl] = useState(cls.meetingLink || '');
+  const [attempt, setAttempt] = useState(0);
   const joined = useRef(false);
 
   const markJoin = async () => {
@@ -89,34 +124,116 @@ export function JitsiRoom({ cls, domain, student, onClose }) {
   }, [cls._id, student]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    let api_; let dead = false;
+    let dead = false;
+    let instance = null;
+    const container = box.current;
+
+    const cleanupInstance = () => {
+      const target = instance || apiRef.current;
+      if (!target) return;
+      try {
+        if (typeof target.dispose === 'function') target.dispose();
+      } catch (err) {
+        console.error('[JitsiRoom] Failed to dispose Jitsi instance:', err);
+      }
+      if (apiRef.current === target) apiRef.current = null;
+      instance = null;
+      if (container) container.innerHTML = '';
+    };
+
+    const handleJoined = async () => {
+      if (dead) return;
+      setState('live');
+      const ok = await markJoin();
+      if (!ok && !dead) {
+        cleanupInstance();
+        onClose();
+      }
+    };
+    const handleLeft = () => {
+      markLeave();
+      if (!dead) {
+        cleanupInstance();
+        onClose();
+      }
+    };
+    const handleError = (err) => {
+      console.error('[JitsiRoom] Jitsi runtime error:', err);
+    };
+
     (async () => {
       try {
+        setState('loading');
+        setErrorMsg('');
         const tok = await api.post(`/live/${cls._id}/token`);
         if (dead) return;
+
         const activeDomain = tok.domain || domain || '8x8.vc';
         const activeRoom = tok.roomName || cls.roomName;
-        const activeTabUrl = tok.meetingUrl ? `${tok.meetingUrl}?jwt=${encodeURIComponent(tok.jwt)}` : cls.meetingLink;
+        if (!activeDomain || !activeRoom) {
+          throw new Error('Meeting room configuration is incomplete.');
+        }
+        const activeTabUrl = tok.meetingUrl
+          ? `${tok.meetingUrl}${tok.jwt ? `?jwt=${encodeURIComponent(tok.jwt)}` : ''}`
+          : cls.meetingLink;
         setTabUrl(activeTabUrl);
 
-        api_.addListener('videoConferenceJoined', async () => {
-          setState('live');
-          const ok = await markJoin();
-          if (!ok) {
-            try { api_?.dispose(); } catch {}
-            onClose();
-          }
+        await loadJitsi(tok.scriptUrl, activeDomain);
+        if (dead || !box.current) return;
+
+        if (typeof window.JitsiMeetExternalAPI !== 'function') {
+          throw new Error('Jitsi Meet API is unavailable in this browser.');
+        }
+
+        cleanupInstance();
+        box.current.innerHTML = '';
+
+        instance = new window.JitsiMeetExternalAPI(activeDomain, {
+          roomName: activeRoom,
+          ...(tok.jwt ? { jwt: tok.jwt } : {}),
+          parentNode: box.current,
+          width: '100%',
+          height: '100%',
+          userInfo: { displayName: user?.name || 'Participant', email: user?.email || '' },
+          configOverwrite: {
+            prejoinPageEnabled: Boolean(cls.meetingSettings?.prejoinPageEnabled),
+            disableDeepLinking: true,
+            subject: cls.title,
+            enableWelcomePage: false,
+            enableClosePage: false,
+            startWithAudioMuted: Boolean(cls.meetingSettings?.startWithAudioMuted),
+            startWithVideoMuted: Boolean(cls.meetingSettings?.startWithVideoMuted),
+          },
+          interfaceConfigOverwrite: {
+            SHOW_JITSI_WATERMARK: false,
+          },
         });
-        api_.addListener('videoConferenceLeft', () => { markLeave(); onClose(); });
-        api_.addListener('readyToClose', () => { markLeave(); onClose(); });
+        apiRef.current = instance;
+
+        const iframe = box.current.querySelector('iframe');
+        if (iframe) {
+          iframe.setAttribute('allow', 'camera; microphone; display-capture; autoplay; clipboard-write; encrypted-media; fullscreen');
+        }
+
+        const attach = (ev, fn) => {
+          if (typeof instance.addEventListener === 'function') instance.addEventListener(ev, fn);
+          else if (typeof instance.addListener === 'function') instance.addListener(ev, fn);
+        };
+        attach('videoConferenceJoined', handleJoined);
+        attach('videoConferenceLeft', handleLeft);
+        attach('readyToClose', handleLeft);
+        attach('errorOccurred', handleError);
+
         setState('live');
       } catch (e) {
         if (dead) return;
+        console.error('[JitsiRoom] Initialization error:', e);
         setState('error');
-        setErrorMsg(e.message || 'Unable to connect to the JaaS live classroom.');
-        toast.error(e.message || 'Unable to join live class');
+        setErrorMsg(e?.message || 'Unable to connect to the JaaS live classroom.');
+        toast.error(e?.message || 'Unable to join live class');
       }
     })();
+
     // after a dropped connection, the socket reconnects and we re-announce presence (server de-duplicates sessions)
     const s = getSocket();
     const re = () => { if (student && joined.current) emitAck('attendance:join', { liveClassId: cls._id }); };
@@ -131,7 +248,7 @@ export function JitsiRoom({ cls, domain, student, onClose }) {
               : 'This live class has ended.'
         );
         markLeave();
-        try { api_?.dispose(); } catch {}
+        cleanupInstance();
         onClose();
       }
     };
@@ -145,7 +262,7 @@ export function JitsiRoom({ cls, domain, student, onClose }) {
         endTimer = setTimeout(() => {
           toast.info('Scheduled class end time reached. Closing classroom.');
           markLeave();
-          try { api_?.dispose(); } catch {}
+          cleanupInstance();
           onClose();
         }, msLeft + 500);
       }
@@ -156,10 +273,19 @@ export function JitsiRoom({ cls, domain, student, onClose }) {
       clearTimeout(endTimer);
       s?.off('connect', re);
       s?.off('liveclass:changed', onClassChanged);
-      try { api_?.dispose(); } catch { /* ignore */ }
+      const target = instance || apiRef.current;
+      if (target && typeof target.removeEventListener === 'function') {
+        try {
+          target.removeEventListener('videoConferenceJoined', handleJoined);
+          target.removeEventListener('videoConferenceLeft', handleLeft);
+          target.removeEventListener('readyToClose', handleLeft);
+          target.removeEventListener('errorOccurred', handleError);
+        } catch {}
+      }
+      cleanupInstance();
       markLeave();
     };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [cls._id, attempt]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return createPortal(
     <div className="fixed inset-0 z-[9999] w-full h-[100dvh] bg-ink-950 flex flex-col overflow-hidden animate-fadeIn">
@@ -196,12 +322,21 @@ export function JitsiRoom({ cls, domain, student, onClose }) {
             <div>
               <p className="font-semibold text-lg">The embedded meeting could not be loaded.</p>
               {errorMsg && <p className="text-xs text-rose-300 mt-1.5 max-w-md mx-auto">{errorMsg}</p>}
-              {tabUrl && (
-                <a className="btn-primary mt-4" href={tabUrl} target="_blank" rel="noreferrer">
-                  Open the meeting in a new tab
-                </a>
-              )}
-              <p className="text-xs mt-3 text-white/50">Your attendance stays recorded while this page is open.</p>
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
+                <button
+                  type="button"
+                  className="btn-soft"
+                  onClick={() => { setErrorMsg(''); setState('loading'); setAttempt((a) => a + 1); }}
+                >
+                  Retry
+                </button>
+                {tabUrl && (
+                  <a className="btn-primary" href={tabUrl} target="_blank" rel="noreferrer">
+                    Open the meeting in a new tab
+                  </a>
+                )}
+              </div>
+              <p className="text-xs mt-3 text-white/50">Use Retry to reload the embedded classroom or open it in a new tab.</p>
             </div>
           </div>
         )}
