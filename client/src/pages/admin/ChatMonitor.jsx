@@ -274,7 +274,7 @@ export default function ChatMonitor() {
                 ),
               },
             ]}
-            empty={<EmptyState title="No conversations found" text="Conversations will appear when trainers and students exchange messages." />}
+            empty={<EmptyState variant="chat" title="No conversations found" text="Conversations will appear when trainers and students exchange messages." />}
           />
           {data && <Pagination page={data.page} pages={data.pages} total={data.total} onPage={setPage} label="conversations" />}
         </SectionCard>
@@ -442,7 +442,7 @@ export default function ChatMonitor() {
           {!thread.data ? (
             <p className="text-center text-sm text-[#667984] py-8">Loading conversation history…</p>
           ) : thread.data.messages.length === 0 ? (
-            <EmptyState compact title="No messages recorded" />
+            <EmptyState variant="chat" compact title="No messages recorded" />
           ) : (
             thread.data.messages.map((m) => {
               const t = m.senderRole === 'trainer';

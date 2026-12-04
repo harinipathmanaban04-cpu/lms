@@ -231,7 +231,41 @@ export class ErrorBoundary extends Component {
   }
 }
 
-export function EmptyState({ title, text, action, compact }) {
+export function EmptyState({ title, text, action, compact, variant = 'default' }) {
+  if (variant === 'chat') {
+    return (
+      <div className={cx('text-center px-4', compact ? 'py-8' : 'py-12 sm:py-16')}>
+        <div
+          className={cx(
+            'mx-auto rounded-full bg-[#E3F1EE] flex items-center justify-center',
+            compact ? 'h-14 w-14' : 'h-16 w-16 sm:h-[72px] sm:w-[72px]'
+          )}
+          aria-hidden="true"
+        >
+          <svg
+            viewBox="0 0 36 36"
+            className={cx(compact ? 'h-7 w-7' : 'h-8 w-8 sm:h-9 sm:w-9')}
+            fill="none"
+          >
+            <path
+              d="M8.5 8.5h19A3.5 3.5 0 0 1 31 12v11.5A3.5 3.5 0 0 1 27.5 27h-6.4l-3.1 3.1-3.1-3.1H8.5A3.5 3.5 0 0 1 5 23.5V12a3.5 3.5 0 0 1 3.5-3.5Z"
+              stroke="#4B5E61"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            <circle cx="12.5" cy="17.75" r="1.65" fill="#139A94" />
+            <circle cx="18" cy="17.75" r="1.65" fill="#139A94" />
+            <circle cx="23.5" cy="17.75" r="1.65" fill="#139A94" />
+          </svg>
+        </div>
+        <p className="mt-4 text-base sm:text-[17px] font-bold text-[#142B38] tracking-tight">{title}</p>
+        {text && <p className="text-xs sm:text-sm text-[#667984] mt-1 max-w-sm mx-auto leading-relaxed">{text}</p>}
+        {action && <div className="mt-4">{action}</div>}
+      </div>
+    );
+  }
+
   return (
     <div className={cx('text-center', compact ? 'py-8' : 'py-14')}>
       <svg viewBox="0 0 120 90" className={cx('mx-auto opacity-80', compact ? 'h-16' : 'h-24')} aria-hidden="true">

@@ -1100,6 +1100,137 @@ function AssociateQuizModal({ quiz, videos, onClose, onSaved }) {
 }
 
 /* =========================================================================
+   SELECT STUDENTS POPUP (FOR TARGETED VIDEO PUBLISHING)
+   ========================================================================= */
+function SelectStudentsModal({ selectedIds, onSave, onClose }) {
+  const { data, loading, error, reload } = useApi(() => api.get('/trainer/students'), []);
+  const [draftIds, setDraftIds] = useState(() => (Array.isArray(selectedIds) ? selectedIds.map(String) : []));
+  const [search, setSearch] = useState('');
+
+  const students = data?.items || [];
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return students;
+    return students.filter((s) =>
+      `${s.name || ''} ${s.email || ''}`.toLowerCase().includes(q)
+    );
+  }, [students, search]);
+
+  const selectedSet = useMemo(() => new Set(draftIds.map(String)), [draftIds]);
+
+  const toggleStudent = (id) => {
+    const key = String(id);
+    setDraftIds((prev) => (prev.includes(key) ? prev.filter((x) => x !== key) : [...prev, key]));
+  };
+
+  const selectAll = () => {
+    setDraftIds(students.map((s) => String(s._id)));
+  };
+
+  const clearSelection = () => {
+    setDraftIds([]);
+  };
+
+  const handleDone = () => {
+    onSave(draftIds);
+    onClose();
+  };
+
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      size="md"
+      title="Select Students"
+      subtitle="Choose which assigned students should receive videos when you click Publish."
+      footer={
+        <div className="flex flex-wrap items-center justify-between gap-2 w-full">
+          <span className="text-xs font-medium text-[#667984]">
+            {draftIds.length} of {students.length} student{students.length === 1 ? '' : 's'} selected
+          </span>
+          <div className="flex items-center gap-2 ml-auto">
+            <button type="button" className="btn-ghost btn-sm" onClick={onClose}>
+              Cancel
+            </button>
+            <button type="button" className="btn-primary" onClick={handleDone}>
+              <CheckCircle2 className="h-4 w-4" />Done
+            </button>
+          </div>
+        </div>
+      }
+    >
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative flex-1 min-w-[180px]">
+            <Search className="h-4 w-4 text-[#667984] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              className="input pl-9 !py-2 text-sm"
+              placeholder="Search assigned students…"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </div>
+          <button
+            type="button"
+            className="btn-soft btn-sm"
+            disabled={loading || students.length === 0}
+            onClick={selectAll}
+          >
+            Select All
+          </button>
+          <button
+            type="button"
+            className="btn-ghost btn-sm"
+            disabled={draftIds.length === 0}
+            onClick={clearSelection}
+          >
+            Clear Selection
+          </button>
+        </div>
+
+        {loading ? (
+          <PageLoader label="Loading your assigned students…" />
+        ) : error ? (
+          <ErrorState message={error} onRetry={reload} />
+        ) : students.length === 0 ? (
+          <EmptyState
+            compact
+            title="No students assigned"
+            text="Students assigned to you by the administrator will appear here."
+          />
+        ) : filtered.length === 0 ? (
+          <EmptyState compact title="No matching students" text="Try a different name or email." />
+        ) : (
+          <ul className="max-h-80 overflow-y-auto divide-y divide-[#DFECEB] rounded-xl border border-[#DFECEB] bg-white">
+            {filtered.map((s) => {
+              const checked = selectedSet.has(String(s._id));
+              return (
+                <li key={s._id}>
+                  <label className="flex items-center gap-3 px-3.5 py-2.5 cursor-pointer hover:bg-[#F1FAF9] transition">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => toggleStudent(s._id)}
+                      className="h-4 w-4 rounded border-[#B7D6D4] text-[#078F91] focus:ring-[#078F91]"
+                    />
+                    <Avatar user={s} size={32} />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-semibold text-[#142B38] truncate">{s.name}</p>
+                      {s.email && <p className="text-xs text-[#667984] truncate">{s.email}</p>}
+                    </div>
+                  </label>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
+/* =========================================================================
    MAIN PAGE: TRAINER VIDEOS & QUIZZES
    ========================================================================= */
 export default function Videos() {
@@ -1110,6 +1241,7 @@ export default function Videos() {
   const [chapter, setChapter] = useState('');
   const [status, setStatus] = useState('');
   const [modal, setModal] = useState(null);
+  const [selectedStudentIds, setSelectedStudentIds] = useState([]);
 
   const courses = useApi(() => api.get('/trainer/courses'), []);
   const { data, setData, loading, error, reload, refresh } = useApi(
@@ -1252,8 +1384,8 @@ export default function Videos() {
               <option value="published">Published</option>
               <option value="draft">Draft</option>
             </Select>
-            <button type="button" className="btn-primary" disabled={!canUpload} onClick={() => setModal({ type: 'uploadVideo' })}>
-              <Upload className="h-4 w-4" />Upload Video
+            <button type="button" className="btn-primary" onClick={() => setModal({ type: 'selectStudents' })}>
+              <Users className="h-4 w-4" />Select Student
             </button>
           </>
         }
@@ -1340,12 +1472,14 @@ export default function Videos() {
                       type="button"
                       className="btn-primary btn-sm"
                       onClick={() => {
-                        if (!Array.isArray(v.assignedStudents) || v.assignedStudents.length === 0) {
-                          toast.info('Select at least one student to assign before publishing.');
-                          setModal({ type: 'editVideo', video: v });
+                        if (selectedStudentIds.length === 0) {
+                          toast.error('Please select students before publishing this video.');
                           return;
                         }
-                        act(() => api.post(`/trainer/videos/${v._id}/publish`, { independent: !v.quiz }), 'Published to students');
+                        act(
+                          () => api.post(`/trainer/videos/${v._id}/publish`, { independent: !v.quiz, assignedStudents: selectedStudentIds }),
+                          `Published "${v.title}" to ${selectedStudentIds.length} selected student${selectedStudentIds.length === 1 ? '' : 's'}.`
+                        );
                       }}
                     >
                       <Rocket className="h-3.5 w-3.5" />Publish
@@ -1479,12 +1613,14 @@ export default function Videos() {
                                 type="button"
                                 className="btn-primary btn-sm"
                                 onClick={() => {
-                                  if (!Array.isArray(v.assignedStudents) || v.assignedStudents.length === 0) {
-                                    toast.info('Select at least one student to assign before publishing.');
-                                    setModal({ type: 'editVideo', video: v });
+                                  if (selectedStudentIds.length === 0) {
+                                    toast.error('Please select students before publishing this video.');
                                     return;
                                   }
-                                  act(() => api.post(`/trainer/videos/${v._id}/publish`, { independent: true }), 'Video published');
+                                  act(
+                                    () => api.post(`/trainer/videos/${v._id}/publish`, { independent: true, assignedStudents: selectedStudentIds }),
+                                    `Published "${v.title}" to ${selectedStudentIds.length} selected student${selectedStudentIds.length === 1 ? '' : 's'}.`
+                                  );
                                 }}
                               >
                                 <Rocket className="h-3.5 w-3.5" />Publish Video
@@ -1514,6 +1650,13 @@ export default function Videos() {
       </SectionCard>
 
       {/* MODALS */}
+      {modal?.type === 'selectStudents' && (
+        <SelectStudentsModal
+          selectedIds={selectedStudentIds}
+          onSave={setSelectedStudentIds}
+          onClose={() => setModal(null)}
+        />
+      )}
       {modal?.type === 'uploadVideo' && (
         <UploadVideoModal courses={cl} defaultCourse={course} onClose={() => setModal(null)} onDone={reloadAll} />
       )}

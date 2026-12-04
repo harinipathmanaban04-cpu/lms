@@ -368,6 +368,7 @@ export default function Chat({ role }) {
         <ul className="flex-1 overflow-y-auto scroll-thin p-2.5 space-y-1">
           {list.length === 0 && (
             <EmptyState
+              variant="chat"
               compact
               title={role === 'student' ? 'No assigned courses yet' : 'No assigned students found'}
               text={role === 'student' ? 'Once you are enrolled in an active course with a trainer, you can message them here.' : 'Students assigned to your courses will appear here.'}
@@ -424,6 +425,7 @@ export default function Chat({ role }) {
         {!activeKey || !cur ? (
           <div className="flex-1 grid place-items-center">
             <EmptyState
+              variant="chat"
               title={role === 'student' && list.length === 0 ? 'No trainer assigned' : 'Select a conversation'}
               text={role === 'student' && list.length === 0 ? 'Once assigned to an active course, you can message your trainer in real time.' : 'Your course messages are private, secure, and delivered in real time.'}
             />
@@ -463,11 +465,13 @@ export default function Chat({ role }) {
                 </div>
               )}
               {!thread.loading && thread.messages.length === 0 && (
-                <EmptyState
-                  compact
-                  title="No messages yet"
-                  text={role === 'student' ? `Send a message or doubt regarding ${cur.course?.title || 'your course'}.` : `Say hello to ${cur.peer.name}.`}
-                />
+                <div className="min-h-full flex items-center justify-center">
+                  <EmptyState
+                    variant="chat"
+                    title="No messages yet"
+                    text={role === 'student' ? `Send a message or doubt regarding ${cur.course?.title || 'your course'}.` : `Say hello to ${cur.peer.name}.`}
+                  />
+                </div>
               )}
               {Object.entries(grouped).map(([day, ms]) => (
                 <div key={day} className="space-y-2">

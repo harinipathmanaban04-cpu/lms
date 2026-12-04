@@ -367,7 +367,7 @@ export default function TrainerDashboard() {
               ))}
             </ul>
           ) : (
-            <EmptyState compact title="No messages yet" />
+            <EmptyState variant="chat" compact title="No messages yet" />
           )}
         </SectionCard>
 
