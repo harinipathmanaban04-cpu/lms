@@ -323,6 +323,7 @@ describe('Google Sheets Enrollment & Enquiry API', () => {
     const diag = await getEnquiryDiagnostics({ dbStatus: 'connected' });
     expect(diag).toMatchObject({
       ok: true,
+      status: 'connected',
       googleSheetsConfigured: true,
       spreadsheetIdPresent: true,
       serviceAccountFileExists: true,
@@ -339,5 +340,87 @@ describe('Google Sheets Enrollment & Enquiry API', () => {
       database: 'connected',
     });
     expect(JSON.stringify(diag)).not.toContain('BEGIN PRIVATE KEY');
+  });
+
+  test('getEnquiryDiagnostics reports not_configured, file_not_found, and tab_not_found accurately', async () => {
+    config.googleSheets.spreadsheetId = '';
+    const missingId = await getEnquiryDiagnostics({ dbStatus: 'connected' });
+    expect(missingId.status).toBe('not_configured');
+    expect(missingId.googleSheetsConfigured).toBe(false);
+
+    config.googleSheets.spreadsheetId = 'test-spreadsheet-id';
+    config.googleSheets.keyFile = '/nonexistent/missing-key.json';
+    config.googleSheets.serviceAccountJson = '';
+    config.googleSheets.clientEmail = '';
+    config.googleSheets.privateKey = '';
+    const missingFile = await getEnquiryDiagnostics({ dbStatus: 'connected' });
+    expect(missingFile.status).toBe('file_not_found');
+    expect(missingFile.googleSheetsConfigured).toBe(false);
+
+    config.googleSheets.keyFile = savedSheets.keyFile;
+    config.googleSheets.sheetTab = 'MissingTab';
+    jest.spyOn(google, 'sheets').mockReturnValue({
+      spreadsheets: {
+        get: jest.fn().mockResolvedValue({
+          data: {
+            spreadsheetId: 'test-spreadsheet-id',
+            properties: { title: 'LearningHub Enquiries' },
+            sheets: [{ properties: { title: 'Sheet1' } }],
+          },
+        }),
+      },
+    });
+    const missingTab = await getEnquiryDiagnostics({ dbStatus: 'connected' });
+    expect(missingTab.status).toBe('tab_not_found');
+    expect(missingTab.tabExists).toBe(false);
+  });
+
+  test('POST /api/enquiries retries transient Google API failure without creating duplicate rows', async () => {
+    config.googleSheets.spreadsheetId = 'test-spreadsheet-id';
+    config.googleSheets.sheetTab = 'Sheet1';
+
+    const transientErr = new Error('Temporary 503 from Google');
+    transientErr.response = { status: 503 };
+
+    let capturedEnquiryId = '';
+    const appendMock = jest
+      .fn()
+      .mockImplementationOnce(async (args) => {
+        capturedEnquiryId = args.requestBody.values[0][0];
+        throw transientErr;
+      });
+
+    const getMock = jest.fn().mockImplementation(async (args) => {
+      if (args.range === 'Sheet1!A1:I1') return { data: { values: [['Enquiry ID']] } };
+      if (args.range === 'Sheet1!A:A') return { data: { values: [['Enquiry ID'], [capturedEnquiryId]] } };
+      return { data: { values: [] } };
+    });
+
+    jest.spyOn(google, 'sheets').mockReturnValue({
+      spreadsheets: {
+        values: {
+          get: getMock,
+          update: jest.fn(),
+          append: appendMock,
+        },
+      },
+    });
+
+    const res = await invokeRouter(enquiriesRouter, {
+      method: 'POST',
+      url: '/',
+      body: {
+        fullName: 'Arjun Nair',
+        phone: '+91 98765 77889',
+        email: 'arjun@example.com',
+        programDuration: '3-Month Course (Certificate + Placement Support)',
+        courseTrack: 'Java Full Stack',
+      },
+    });
+
+    expect(res.status).toBe(201);
+    expect(res.body.ok).toBe(true);
+    expect(res.body.enquiry.enquiryId).toBe(capturedEnquiryId);
+    expect(appendMock).toHaveBeenCalledTimes(1);
   });
 });

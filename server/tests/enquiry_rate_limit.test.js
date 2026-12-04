@@ -105,7 +105,7 @@ describe('Enquiry API, Rate Limiting & Proxy Trust', () => {
     expect(meta.keyFile).toBe('env:GOOGLE_SERVICE_ACCOUNT_JSON');
   });
 
-  test('POST /api/enquiries returns 503 and does not fall back to MongoDB when Google Sheets is not configured', async () => {
+  test('POST /api/enquiries preserves enquiry in MongoDB with failed sync status and returns 503 when Google Sheets is not configured', async () => {
     config.googleSheets.spreadsheetId = '';
     config.googleSheets.keyFile = '/nonexistent/path/google-service-account.json';
     config.googleSheets.serviceAccountJson = '';
@@ -113,7 +113,13 @@ describe('Enquiry API, Rate Limiting & Proxy Trust', () => {
     config.googleSheets.privateKey = '';
 
     mongoose.connection._readyState = 1;
-    const createMock = jest.spyOn(Enquiry, 'create').mockResolvedValue({ enquiryId: 'ENQ-TEST-1' });
+    const mockDoc = {
+      enquiryId: 'ENQ-TEST-1',
+      sheetsSyncStatus: 'pending',
+      sheetsSyncError: '',
+      save: jest.fn().mockResolvedValue(true),
+    };
+    const createMock = jest.spyOn(Enquiry, 'create').mockResolvedValue(mockDoc);
 
     const app = createApp();
     const res = await dispatch(app, {
@@ -133,7 +139,9 @@ describe('Enquiry API, Rate Limiting & Proxy Trust', () => {
     expect(res.status).toBe(503);
     expect(res.body.ok).toBeUndefined();
     expect(res.body.code).toBe('SHEETS_NOT_CONFIGURED');
-    expect(createMock).not.toHaveBeenCalled();
+    expect(createMock).toHaveBeenCalledTimes(1);
+    expect(mockDoc.sheetsSyncStatus).toBe('failed');
+    expect(mockDoc.save).toHaveBeenCalledTimes(1);
   });
 
   test('POST /api/enquiries returns 503 only when both Google Sheets and MongoDB are unavailable', async () => {

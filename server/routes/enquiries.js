@@ -69,15 +69,6 @@ router.post(
     const sheetsStatus = getGoogleSheetsConfigStatus();
     const dbReady = isDbReady();
 
-    if (!sheetsStatus.configured) {
-      console.error(`[enquiries] Google Sheets storage unavailable: ${sheetsStatus.reason}`);
-      throw new ApiError(
-        503,
-        'Enquiry service is temporarily unavailable. Please try again shortly or contact us via WhatsApp.',
-        'SHEETS_NOT_CONFIGURED'
-      );
-    }
-
     const now = Date.now();
     pruneExpiredEnquiries(now);
     const dedupKey = getDuplicateKey(req.body);
@@ -90,19 +81,74 @@ router.post(
     }
 
     inFlightEnquiries.add(dedupKey);
+    const enquiryId = `ENQ-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+    const date = new Date().toISOString();
+    let dbDoc = null;
     let saved;
+
     try {
+      if (dbReady) {
+        try {
+          dbDoc = await Enquiry.create({
+            enquiryId,
+            fullName: req.body.fullName,
+            phone: req.body.phone,
+            email: req.body.email,
+            programDuration: req.body.programDuration,
+            courseTrack: req.body.courseTrack,
+            message: req.body.message,
+            status: 'New',
+            storageTarget: 'mongodb',
+            sheetsSyncStatus: 'pending',
+          });
+        } catch (dbErr) {
+          console.warn('[enquiries] MongoDB pre-save failed:', dbErr?.message || dbErr);
+        }
+      }
+
+      if (!sheetsStatus.configured) {
+        console.error(`[enquiries] Google Sheets storage unavailable: ${sheetsStatus.reason}`);
+        if (dbDoc) {
+          try {
+            dbDoc.sheetsSyncStatus = 'failed';
+            dbDoc.sheetsSyncError = sheetsStatus.reason;
+            await dbDoc.save();
+          } catch (saveErr) {
+            console.warn('[enquiries] Failed to update MongoDB sync error:', saveErr?.message || saveErr);
+          }
+        }
+        throw new ApiError(
+          503,
+          'Enquiry service is temporarily unavailable. Please try again shortly or contact us via WhatsApp.',
+          'SHEETS_NOT_CONFIGURED'
+        );
+      }
+
       try {
-        saved = await appendEnrollmentToSheet(req.body);
+        saved = await appendEnrollmentToSheet({
+          enquiryId,
+          date,
+          ...req.body,
+        });
         console.info(`[enquiries] Saved ${saved.enquiryId} (${req.body.courseTrack}) to ${saved.updatedRange}`);
       } catch (err) {
         const classified = classifyGoogleSheetsError(err);
         console.error('[enquiries] Failed to append enquiry to Google Sheets:', {
+          enquiryId,
           category: classified.category,
           code: classified.code,
           googleStatus: classified.googleStatus,
           message: classified.message,
         });
+        if (dbDoc) {
+          try {
+            dbDoc.sheetsSyncStatus = 'failed';
+            dbDoc.sheetsSyncError = classified.message;
+            await dbDoc.save();
+          } catch (saveErr) {
+            console.warn('[enquiries] Failed to update MongoDB sync error:', saveErr?.message || saveErr);
+          }
+        }
         throw new ApiError(
           classified.httpStatus,
           'Could not save your enquiry right now. Please try again or contact us via WhatsApp.',
@@ -110,22 +156,16 @@ router.post(
         );
       }
 
-      if (dbReady) {
+      if (dbDoc) {
         try {
-          await Enquiry.create({
-            enquiryId: saved.enquiryId,
-            fullName: req.body.fullName,
-            phone: req.body.phone,
-            email: req.body.email,
-            programDuration: req.body.programDuration,
-            courseTrack: req.body.courseTrack,
-            message: req.body.message,
-            status: saved.status,
-            storageTarget: 'both',
-            updatedRange: saved.updatedRange || '',
-          });
+          dbDoc.storageTarget = 'both';
+          dbDoc.sheetsSyncStatus = 'synced';
+          dbDoc.sheetsSyncError = '';
+          dbDoc.sheetsSyncedAt = new Date();
+          dbDoc.updatedRange = saved.updatedRange || '';
+          await dbDoc.save();
         } catch (dbErr) {
-          console.warn('[enquiries] Google Sheets saved, but MongoDB mirror failed:', dbErr?.message || dbErr);
+          console.warn('[enquiries] Google Sheets saved, but MongoDB sync status update failed:', dbErr?.message || dbErr);
         }
       }
 

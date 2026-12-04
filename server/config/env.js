@@ -7,6 +7,7 @@ dotenv.config({ path: path.resolve(path.dirname(fileURLToPath(import.meta.url)),
 
 const isTest = process.env.NODE_ENV === 'test';
 const num = (v, d) => (v === undefined || v === '' ? d : Number(v));
+const cleanEnv = (v) => String(v || '').trim().replace(/^['"]|['"]$/g, '').trim();
 
 export const config = {
   env: process.env.NODE_ENV || 'development',
@@ -39,13 +40,13 @@ export const config = {
     presignExpiresSec: num(process.env.R2_PRESIGN_EXPIRES_SEC, 900),
   },
   googleSheets: {
-    spreadsheetId: (process.env.GOOGLE_SPREADSHEET_ID || '').trim(),
-    sheetTab: (process.env.GOOGLE_SHEET_NAME || process.env.GOOGLE_SHEETS_TAB || 'Sheet1').trim(),
-    keyFile: (process.env.GOOGLE_SERVICE_ACCOUNT_KEY_PATH || process.env.GOOGLE_SERVICE_ACCOUNT_KEY_FILE || '').trim()
+    spreadsheetId: cleanEnv(process.env.GOOGLE_SPREADSHEET_ID),
+    sheetTab: cleanEnv(process.env.GOOGLE_SHEET_NAME || process.env.GOOGLE_SHEETS_TAB) || 'Sheet1',
+    keyFile: cleanEnv(process.env.GOOGLE_SERVICE_ACCOUNT_KEY_PATH || process.env.GOOGLE_SERVICE_ACCOUNT_KEY_FILE)
       || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../secrets/google-service-account.json'),
-    serviceAccountJson: (process.env.GOOGLE_SERVICE_ACCOUNT_JSON || '').trim(),
-    clientEmail: (process.env.GOOGLE_CLIENT_EMAIL || '').trim(),
-    privateKey: (process.env.GOOGLE_PRIVATE_KEY || '').trim(),
+    serviceAccountJson: cleanEnv(process.env.GOOGLE_SERVICE_ACCOUNT_JSON),
+    clientEmail: cleanEnv(process.env.GOOGLE_CLIENT_EMAIL),
+    privateKey: cleanEnv(process.env.GOOGLE_PRIVATE_KEY),
   },
   jitsiDomain: process.env.JITSI_DOMAIN || '8x8.vc',
   jaas: {

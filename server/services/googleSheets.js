@@ -21,19 +21,27 @@ const HEADER_ROW = [
 
 function resolveKeyFileCandidates() {
   const raw = String(config.googleSheets?.keyFile || 'secrets/google-service-account.json').trim();
+  const baseName = path.posix.basename(raw.replace(/\\/g, '/'));
   const candidates = [];
   if (path.isAbsolute(raw)) {
     candidates.push(raw);
+    if (baseName) {
+      candidates.push(path.resolve(SERVER_ROOT, baseName));
+      candidates.push(path.resolve(SERVER_ROOT, 'secrets', baseName));
+    }
   } else {
     candidates.push(path.resolve(SERVER_ROOT, raw));
     candidates.push(path.posix.join('/etc/secrets', raw.replace(/\\/g, '/')));
-    candidates.push(path.posix.join('/etc/secrets', path.posix.basename(raw.replace(/\\/g, '/'))));
+    if (baseName) {
+      candidates.push(path.posix.join('/etc/secrets', baseName));
+      candidates.push(path.resolve(SERVER_ROOT, baseName));
+    }
   }
   const defaultRenderSecret = '/etc/secrets/google-service-account.json';
   if (!candidates.includes(defaultRenderSecret)) {
     candidates.push(defaultRenderSecret);
   }
-  return candidates;
+  return [...new Set(candidates)];
 }
 
 function resolveKeyFilePath() {
@@ -87,7 +95,16 @@ export function loadServiceAccountMeta() {
   const keyFile = resolveKeyFilePath();
   if (!fs.existsSync(keyFile)) {
     const checked = resolveKeyFileCandidates().join(', ');
-    throw new Error(`Google Service Account JSON key not found (checked: ${checked})`);
+    let secretDirInfo = '';
+    try {
+      if (fs.existsSync('/etc/secrets')) {
+        const files = fs.readdirSync('/etc/secrets');
+        secretDirInfo = ` (files in /etc/secrets: ${files.length ? files.join(', ') : 'none'})`;
+      }
+    } catch {
+      // ignore directory read error
+    }
+    throw new Error(`Google Service Account JSON key not found (checked: ${checked})${secretDirInfo}`);
   }
   try {
     fs.accessSync(keyFile, fs.constants.R_OK);
@@ -272,8 +289,14 @@ export async function getEnquiryDiagnostics({ dbStatus = 'unknown' } = {}) {
   const googleSheetsConfiguredFlag = Boolean(spreadsheetId && credentialsLoaded);
 
   if (!googleSheetsConfiguredFlag) {
+    const status = !spreadsheetId
+      ? 'not_configured'
+      : !serviceAccountFileExists && !config.googleSheets?.serviceAccountJson && !config.googleSheets?.clientEmail
+        ? 'file_not_found'
+        : 'authentication_failed';
     return {
       ok: false,
+      status,
       googleSheetsConfigured: false,
       spreadsheetIdPresent: Boolean(spreadsheetId),
       serviceAccountFileExists,
@@ -300,6 +323,7 @@ export async function getEnquiryDiagnostics({ dbStatus = 'unknown' } = {}) {
     const ok = Boolean(access.ok && access.tabExists);
     return {
       ok,
+      status: ok ? 'connected' : 'tab_not_found',
       googleSheetsConfigured: true,
       spreadsheetIdPresent: true,
       serviceAccountFileExists,
@@ -325,8 +349,15 @@ export async function getEnquiryDiagnostics({ dbStatus = 'unknown' } = {}) {
     };
   } catch (err) {
     const classified = classifyGoogleSheetsError(err);
+    const statusMap = {
+      GOOGLE_AUTH_ERROR: 'authentication_failed',
+      GOOGLE_PERMISSION_DENIED: 'permission_denied',
+      SPREADSHEET_NOT_FOUND: 'spreadsheet_not_found',
+      SHEET_TAB_NOT_FOUND: 'tab_not_found',
+    };
     return {
       ok: false,
+      status: statusMap[classified.category] || 'error',
       googleSheetsConfigured: true,
       spreadsheetIdPresent: true,
       serviceAccountFileExists,
@@ -365,7 +396,36 @@ async function ensureHeaders(sheets, spreadsheetId, sheetTab) {
   }
 }
 
+function isTransientGoogleError(err) {
+  const status = err?.response?.status || err?.status;
+  const code = String(err?.code || '').toUpperCase();
+  if (status === 429 || status === 500 || status === 502 || status === 503 || status === 504) return true;
+  if (['ETIMEDOUT', 'ECONNRESET', 'ECONNREFUSED', 'EAI_AGAIN', 'ENETUNREACH'].includes(code)) return true;
+  const msg = String(err?.message || '').toLowerCase();
+  return msg.includes('timeout') || msg.includes('socket hang up') || msg.includes('network');
+}
+
+async function findExistingEnquiryRow(sheets, spreadsheetId, sheetTab, enquiryId) {
+  try {
+    const res = await sheets.spreadsheets.values.get(
+      { spreadsheetId, range: `${sheetTab}!A:A` },
+      { timeout: 10000 }
+    );
+    const rows = res.data?.values || [];
+    const idx = rows.findIndex((r) => String(r?.[0] || '').trim() === enquiryId);
+    if (idx >= 0) {
+      const rowNum = idx + 1;
+      return `${sheetTab}!A${rowNum}:I${rowNum}`;
+    }
+  } catch {
+    // ignore lookup error; caller will proceed
+  }
+  return null;
+}
+
 export async function appendEnrollmentToSheet({
+  enquiryId: providedEnquiryId,
+  date: providedDate,
   fullName,
   phone,
   email,
@@ -376,8 +436,10 @@ export async function appendEnrollmentToSheet({
   const { sheets, spreadsheetId, sheetTab } = await getSheetsClient();
   await ensureHeaders(sheets, spreadsheetId, sheetTab);
 
-  const enquiryId = `ENQ-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
-  const date = new Date().toISOString();
+  const enquiryId =
+    providedEnquiryId ||
+    `ENQ-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+  const date = providedDate || new Date().toISOString();
   const status = 'New';
 
   const row = [
@@ -392,24 +454,54 @@ export async function appendEnrollmentToSheet({
     status,
   ];
 
-  const appendRes = await sheets.spreadsheets.values.append({
-    spreadsheetId,
-    range: `${sheetTab}!A:I`,
-    valueInputOption: 'USER_ENTERED',
-    insertDataOption: 'INSERT_ROWS',
-    requestBody: { values: [row] },
-  });
+  const maxAttempts = 3;
+  let lastErr;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    if (attempt > 1) {
+      const existingRange = await findExistingEnquiryRow(sheets, spreadsheetId, sheetTab, enquiryId);
+      if (existingRange) {
+        return {
+          ok: true,
+          enquiryId,
+          date,
+          status,
+          updatedRange: existingRange,
+          deduplicatedRetry: true,
+        };
+      }
+    }
+    try {
+      const appendRes = await sheets.spreadsheets.values.append(
+        {
+          spreadsheetId,
+          range: `${sheetTab}!A:I`,
+          valueInputOption: 'USER_ENTERED',
+          insertDataOption: 'INSERT_ROWS',
+          requestBody: { values: [row] },
+        },
+        { timeout: 15000 }
+      );
 
-  const updatedRange = appendRes.data?.updates?.updatedRange;
-  if (!updatedRange) {
-    throw new Error('Google Sheets append did not return an updatedRange confirmation');
+      const updatedRange = appendRes.data?.updates?.updatedRange;
+      if (!updatedRange) {
+        throw new Error('Google Sheets append did not return an updatedRange confirmation');
+      }
+
+      return {
+        ok: true,
+        enquiryId,
+        date,
+        status,
+        updatedRange,
+      };
+    } catch (err) {
+      lastErr = err;
+      if (attempt < maxAttempts && isTransientGoogleError(err)) {
+        await new Promise((r) => setTimeout(r, attempt * 300));
+        continue;
+      }
+      throw err;
+    }
   }
-
-  return {
-    ok: true,
-    enquiryId,
-    date,
-    status,
-    updatedRange,
-  };
+  throw lastErr;
 }

@@ -13,6 +13,9 @@ const enquirySchema = new Schema(
     message: { type: String, default: '', trim: true, maxlength: 2000 },
     status: { type: String, enum: ['New', 'Contacted', 'Enrolled', 'Closed'], default: 'New' },
     storageTarget: { type: String, enum: ['google-sheets', 'mongodb', 'both'], default: 'mongodb' },
+    sheetsSyncStatus: { type: String, enum: ['pending', 'synced', 'failed'], default: 'pending' },
+    sheetsSyncError: { type: String, default: '' },
+    sheetsSyncedAt: { type: Date },
     updatedRange: { type: String, default: '' },
   },
   { timestamps: true }
