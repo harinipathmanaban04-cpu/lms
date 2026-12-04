@@ -324,8 +324,10 @@ describe('Google Sheets Enrollment & Enquiry API', () => {
     expect(diag).toMatchObject({
       ok: true,
       googleSheetsConfigured: true,
+      spreadsheetIdPresent: true,
       serviceAccountFileExists: true,
       credentialsLoaded: true,
+      credentialsValid: true,
       authenticationSuccessful: true,
       spreadsheetId: 'test-spreadsheet-id',
       spreadsheetAccessible: true,

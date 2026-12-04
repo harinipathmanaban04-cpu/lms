@@ -19,7 +19,7 @@ const HEADER_ROW = [
   'Status',
 ];
 
-function resolveKeyFilePath() {
+function resolveKeyFileCandidates() {
   const raw = String(config.googleSheets?.keyFile || 'secrets/google-service-account.json').trim();
   const candidates = [];
   if (path.isAbsolute(raw)) {
@@ -33,6 +33,11 @@ function resolveKeyFilePath() {
   if (!candidates.includes(defaultRenderSecret)) {
     candidates.push(defaultRenderSecret);
   }
+  return candidates;
+}
+
+function resolveKeyFilePath() {
+  const candidates = resolveKeyFileCandidates();
   for (const candidate of candidates) {
     if (candidate && fs.existsSync(candidate)) return candidate;
   }
@@ -81,16 +86,23 @@ export function loadServiceAccountMeta() {
 
   const keyFile = resolveKeyFilePath();
   if (!fs.existsSync(keyFile)) {
-    throw new Error(`Google Service Account JSON key not found at ${keyFile}`);
+    const checked = resolveKeyFileCandidates().join(', ');
+    throw new Error(`Google Service Account JSON key not found (checked: ${checked})`);
+  }
+  try {
+    fs.accessSync(keyFile, fs.constants.R_OK);
+  } catch {
+    throw new Error(`Google Service Account JSON key is not readable at ${keyFile}`);
   }
   const parsed = JSON.parse(fs.readFileSync(keyFile, 'utf8'));
-  if (!parsed.client_email || !parsed.private_key) {
-    throw new Error('Google Service Account JSON key is missing client_email or private_key');
+  const normalizedKey = String(parsed.private_key || '').replace(/\\n/g, '\n');
+  if (!parsed.client_email || !normalizedKey.includes('PRIVATE KEY')) {
+    throw new Error('Google Service Account JSON key is missing valid client_email or private_key');
   }
   return {
     keyFile,
-    clientEmail: parsed.client_email,
-    privateKey: String(parsed.private_key).replace(/\\n/g, '\n'),
+    clientEmail: String(parsed.client_email).trim(),
+    privateKey: normalizedKey,
     projectId: parsed.project_id || '',
   };
 }
@@ -263,8 +275,10 @@ export async function getEnquiryDiagnostics({ dbStatus = 'unknown' } = {}) {
     return {
       ok: false,
       googleSheetsConfigured: false,
+      spreadsheetIdPresent: Boolean(spreadsheetId),
       serviceAccountFileExists,
       credentialsLoaded,
+      credentialsValid: credentialsLoaded,
       authenticationSuccessful: false,
       credentialSource,
       spreadsheetId,
@@ -287,8 +301,10 @@ export async function getEnquiryDiagnostics({ dbStatus = 'unknown' } = {}) {
     return {
       ok,
       googleSheetsConfigured: true,
+      spreadsheetIdPresent: true,
       serviceAccountFileExists,
       credentialsLoaded: true,
+      credentialsValid: true,
       authenticationSuccessful: true,
       credentialSource,
       spreadsheetId: access.spreadsheetId || spreadsheetId,
@@ -312,8 +328,10 @@ export async function getEnquiryDiagnostics({ dbStatus = 'unknown' } = {}) {
     return {
       ok: false,
       googleSheetsConfigured: true,
+      spreadsheetIdPresent: true,
       serviceAccountFileExists,
       credentialsLoaded: true,
+      credentialsValid: classified.category !== 'GOOGLE_AUTH_ERROR',
       authenticationSuccessful: classified.category !== 'GOOGLE_AUTH_ERROR',
       credentialSource,
       spreadsheetId,
