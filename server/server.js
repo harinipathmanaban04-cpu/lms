@@ -11,6 +11,7 @@ import { initSockets } from './sockets/index.js';
 import { ensureAdmin } from './utils/ensureAdmin.js';
 import { recoverStaleQuizJobs } from './services/quizJob.js';
 import { startLiveClassScheduler, stopLiveClassScheduler } from './services/liveScheduler.js';
+import { getGoogleSheetsConfigStatus } from './services/googleSheets.js';
 
 // Catch unhandled rejections and exceptions (logged for diagnostics).
 process.on('unhandledRejection', (reason) => {
@@ -58,6 +59,12 @@ server.on('error', (err) => {
 
 server.listen(config.port,'0.0.0.0', () => {
   console.log(`LMS API + Socket.IO listening on http://localhost:${config.port}`);
+  const sheetsStatus = getGoogleSheetsConfigStatus();
+  if (sheetsStatus.configured) {
+    console.log(`[enquiries] Google Sheets configured (spreadsheetId=${config.googleSheets.spreadsheetId}, tab=${config.googleSheets.sheetTab}, source=${sheetsStatus.source})`);
+  } else {
+    console.warn(`[enquiries] Google Sheets NOT configured: ${sheetsStatus.reason}`);
+  }
 });
 
 let shuttingDown = false;

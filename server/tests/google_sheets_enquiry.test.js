@@ -3,7 +3,11 @@ import { google } from 'googleapis';
 import { config } from '../config/env.js';
 import enquiriesRouter, { clearRecentEnquiries } from '../routes/enquiries.js';
 import { errorHandler } from '../middleware/error.js';
-import { loadServiceAccountMeta, resetSheetsClient } from '../services/googleSheets.js';
+import {
+  getEnquiryDiagnostics,
+  loadServiceAccountMeta,
+  resetSheetsClient,
+} from '../services/googleSheets.js';
 
 function invokeRouter(router, { method = 'GET', url = '/', body = {}, headers = {} } = {}) {
   return new Promise((resolve) => {
@@ -191,5 +195,144 @@ describe('Google Sheets Enrollment & Enquiry API', () => {
     expect(dup.status).toBe(409);
     expect(dup.body.code).toBe('DUPLICATE_ENQUIRY');
     expect(appendMock).toHaveBeenCalledTimes(1);
+  });
+
+  test('POST /api/enquiries prevents concurrent duplicate submissions while Google Sheets append is in flight', async () => {
+    config.googleSheets.spreadsheetId = 'test-spreadsheet-id';
+    config.googleSheets.sheetTab = 'Sheet1';
+
+    let releaseAppend;
+    const appendMock = jest.fn().mockImplementation(
+      () => new Promise((resolve) => {
+        releaseAppend = () => resolve({ data: { updates: { updatedRange: 'Sheet1!A2:I2' } } });
+      })
+    );
+    jest.spyOn(google, 'sheets').mockReturnValue({
+      spreadsheets: {
+        values: {
+          get: jest.fn().mockResolvedValue({ data: { values: [['Enquiry ID']] } }),
+          update: jest.fn(),
+          append: appendMock,
+        },
+      },
+    });
+
+    const payload = {
+      fullName: 'Sita Raman',
+      phone: '+91 98765 11223',
+      email: 'sita@example.com',
+      programDuration: '3-Month Course (Certificate + Placement Support)',
+      courseTrack: 'Cloud & DevOps',
+      message: 'Concurrent test',
+    };
+
+    const firstPromise = invokeRouter(enquiriesRouter, { method: 'POST', url: '/', body: payload });
+    // Wait a tick so first request reaches appendEnrollmentToSheet
+    await new Promise((r) => setTimeout(r, 20));
+    const concurrentRes = await invokeRouter(enquiriesRouter, { method: 'POST', url: '/', body: payload });
+    expect(concurrentRes.status).toBe(409);
+    expect(concurrentRes.body.code).toBe('DUPLICATE_ENQUIRY');
+
+    releaseAppend();
+    const firstRes = await firstPromise;
+    expect(firstRes.status).toBe(201);
+    expect(appendMock).toHaveBeenCalledTimes(1);
+  });
+
+  test('POST /api/enquiries fails with 502 if append response omits updatedRange', async () => {
+    config.googleSheets.spreadsheetId = 'test-spreadsheet-id';
+    config.googleSheets.sheetTab = 'Sheet1';
+
+    jest.spyOn(google, 'sheets').mockReturnValue({
+      spreadsheets: {
+        values: {
+          get: jest.fn().mockResolvedValue({ data: { values: [['Enquiry ID']] } }),
+          update: jest.fn(),
+          append: jest.fn().mockResolvedValue({ data: { updates: {} } }),
+        },
+      },
+    });
+
+    const res = await invokeRouter(enquiriesRouter, {
+      method: 'POST',
+      url: '/',
+      body: {
+        fullName: 'Kiran Patel',
+        phone: '+91 98765 44332',
+        email: 'kiran@example.com',
+        programDuration: '30-Day Course (Certificate Only)',
+        courseTrack: 'Data Science',
+      },
+    });
+
+    expect(res.status).toBe(502);
+    expect(res.body.ok).toBeUndefined();
+    expect(res.body.code).toBe('SHEETS_SAVE_FAILED');
+  });
+
+  test('POST /api/enquiries classifies 403 permission errors clearly without exposing secrets', async () => {
+    config.googleSheets.spreadsheetId = 'test-spreadsheet-id';
+    config.googleSheets.sheetTab = 'Sheet1';
+
+    const permErr = new Error('The caller does not have permission');
+    permErr.response = { status: 403, data: { error: { message: 'The caller does not have permission' } } };
+
+    jest.spyOn(google, 'sheets').mockReturnValue({
+      spreadsheets: {
+        values: {
+          get: jest.fn().mockResolvedValue({ data: { values: [['Enquiry ID']] } }),
+          update: jest.fn(),
+          append: jest.fn().mockRejectedValue(permErr),
+        },
+      },
+    });
+
+    const res = await invokeRouter(enquiriesRouter, {
+      method: 'POST',
+      url: '/',
+      body: {
+        fullName: 'Deepa Krishnan',
+        phone: '+91 98765 55443',
+        email: 'deepa@example.com',
+        programDuration: '3-Month Course (Certificate + Placement Support)',
+        courseTrack: 'MERN Full Stack Development',
+      },
+    });
+
+    expect(res.status).toBe(502);
+    expect(res.body.code).toBe('SHEETS_PERMISSION_DENIED');
+    expect(JSON.stringify(res.body)).not.toContain('BEGIN PRIVATE KEY');
+  });
+
+  test('getEnquiryDiagnostics reports full Google Sheets & DB status safely', async () => {
+    config.googleSheets.spreadsheetId = 'test-spreadsheet-id';
+    config.googleSheets.sheetTab = 'Sheet1';
+
+    jest.spyOn(google, 'sheets').mockReturnValue({
+      spreadsheets: {
+        get: jest.fn().mockResolvedValue({
+          data: {
+            spreadsheetId: 'test-spreadsheet-id',
+            properties: { title: 'LearningHub Enquiries' },
+            sheets: [{ properties: { title: 'Sheet1' } }],
+          },
+        }),
+      },
+    });
+
+    const diag = await getEnquiryDiagnostics({ dbStatus: 'connected' });
+    expect(diag).toMatchObject({
+      ok: true,
+      googleSheetsConfigured: true,
+      credentialsLoaded: true,
+      spreadsheetId: 'test-spreadsheet-id',
+      spreadsheetAccessible: true,
+      spreadsheetTitle: 'LearningHub Enquiries',
+      sheetTab: 'Sheet1',
+      tabExists: true,
+      serviceAccountEmail: 'learninghub-sheets@learninghub-integration-516105.iam.gserviceaccount.com',
+      database: 'connected',
+    });
+    expect(JSON.stringify(diag)).not.toContain('BEGIN PRIVATE KEY');
   });
 });

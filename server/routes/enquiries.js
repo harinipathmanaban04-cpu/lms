@@ -9,17 +9,20 @@ import { isDbReady } from '../config/db.js';
 import { Enquiry } from '../models/Enquiry.js';
 import {
   appendEnrollmentToSheet,
+  classifyGoogleSheetsError,
+  getEnquiryDiagnostics,
   getGoogleSheetsConfigStatus,
-  verifySpreadsheetAccess,
 } from '../services/googleSheets.js';
 
 const router = Router();
 
 const DUPLICATE_WINDOW_MS = 3 * 60 * 1000;
 const recentEnquiries = new Map();
+const inFlightEnquiries = new Set();
 
 export function clearRecentEnquiries() {
   recentEnquiries.clear();
+  inFlightEnquiries.clear();
 }
 
 function getDuplicateKey({ email, courseTrack, programDuration }) {
@@ -66,15 +69,19 @@ router.post(
     const sheetsStatus = getGoogleSheetsConfigStatus();
     const dbReady = isDbReady();
 
-    if (!sheetsStatus.configured && !dbReady) {
-      console.error(`[enquiries] Enquiry storage unavailable: Google Sheets (${sheetsStatus.reason}) and MongoDB disconnected`);
-      throw new ApiError(503, 'Enquiry service is temporarily unavailable. Please try again shortly.');
+    if (!sheetsStatus.configured) {
+      console.error(`[enquiries] Google Sheets storage unavailable: ${sheetsStatus.reason}`);
+      throw new ApiError(
+        503,
+        'Enquiry service is temporarily unavailable. Please try again shortly or contact us via WhatsApp.',
+        'SHEETS_NOT_CONFIGURED'
+      );
     }
 
     const now = Date.now();
     pruneExpiredEnquiries(now);
     const dedupKey = getDuplicateKey(req.body);
-    if (recentEnquiries.has(dedupKey)) {
+    if (recentEnquiries.has(dedupKey) || inFlightEnquiries.has(dedupKey)) {
       throw new ApiError(
         409,
         'We already received your enquiry for this course a moment ago. Please wait a few minutes before submitting again.',
@@ -82,14 +89,25 @@ router.post(
       );
     }
 
+    inFlightEnquiries.add(dedupKey);
     let saved;
-    if (sheetsStatus.configured) {
+    try {
       try {
         saved = await appendEnrollmentToSheet(req.body);
         console.info(`[enquiries] Saved ${saved.enquiryId} (${req.body.courseTrack}) to ${saved.updatedRange}`);
       } catch (err) {
-        console.error('[enquiries] Failed to append enquiry to Google Sheets:', err?.message || err);
-        throw new ApiError(502, 'Could not save your enquiry right now. Please try again or contact us via WhatsApp.');
+        const classified = classifyGoogleSheetsError(err);
+        console.error('[enquiries] Failed to append enquiry to Google Sheets:', {
+          category: classified.category,
+          code: classified.code,
+          googleStatus: classified.googleStatus,
+          message: classified.message,
+        });
+        throw new ApiError(
+          classified.httpStatus,
+          'Could not save your enquiry right now. Please try again or contact us via WhatsApp.',
+          classified.code
+        );
       }
 
       if (dbReady) {
@@ -110,33 +128,11 @@ router.post(
           console.warn('[enquiries] Google Sheets saved, but MongoDB mirror failed:', dbErr?.message || dbErr);
         }
       }
-    } else {
-      const enquiryId = `ENQ-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
-      const date = new Date().toISOString();
-      const status = 'New';
-      try {
-        await Enquiry.create({
-          enquiryId,
-          fullName: req.body.fullName,
-          phone: req.body.phone,
-          email: req.body.email,
-          programDuration: req.body.programDuration,
-          courseTrack: req.body.courseTrack,
-          message: req.body.message,
-          status,
-          storageTarget: 'mongodb',
-        });
-        saved = { ok: true, enquiryId, date, status, updatedRange: 'mongodb:enquiries' };
-        console.info(
-          `[enquiries] Saved ${saved.enquiryId} (${req.body.courseTrack}) to MongoDB (Google Sheets not configured: ${sheetsStatus.reason})`
-        );
-      } catch (dbErr) {
-        console.error('[enquiries] Failed to save enquiry to MongoDB:', dbErr?.message || dbErr);
-        throw new ApiError(502, 'Could not save your enquiry right now. Please try again or contact us via WhatsApp.');
-      }
-    }
 
-    recentEnquiries.set(dedupKey, now);
+      recentEnquiries.set(dedupKey, now);
+    } finally {
+      inFlightEnquiries.delete(dedupKey);
+    }
 
     const enquiry = {
       enquiryId: saved.enquiryId,
@@ -163,7 +159,9 @@ router.get(
   authenticate,
   requireRole('admin'),
   asyncHandler(async (_req, res) => {
-    const status = await verifySpreadsheetAccess();
+    const status = await getEnquiryDiagnostics({
+      dbStatus: isDbReady() ? 'connected' : 'disconnected',
+    });
     res.json(status);
   })
 );

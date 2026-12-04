@@ -105,7 +105,7 @@ describe('Enquiry API, Rate Limiting & Proxy Trust', () => {
     expect(meta.keyFile).toBe('env:GOOGLE_SERVICE_ACCOUNT_JSON');
   });
 
-  test('POST /api/enquiries saves to MongoDB when Google Sheets is not configured and DB is connected', async () => {
+  test('POST /api/enquiries returns 503 and does not fall back to MongoDB when Google Sheets is not configured', async () => {
     config.googleSheets.spreadsheetId = '';
     config.googleSheets.keyFile = '/nonexistent/path/google-service-account.json';
     config.googleSheets.serviceAccountJson = '';
@@ -130,15 +130,10 @@ describe('Enquiry API, Rate Limiting & Proxy Trust', () => {
       },
     });
 
-    expect(res.status).toBe(201);
-    expect(res.body.ok).toBe(true);
-    expect(res.body.enquiry.enquiryId).toMatch(/^ENQ-/);
-    expect(res.body.enquiry.status).toBe('New');
-    expect(createMock).toHaveBeenCalledTimes(1);
-    expect(createMock.mock.calls[0][0]).toMatchObject({
-      email: 'karthik@example.com',
-      storageTarget: 'mongodb',
-    });
+    expect(res.status).toBe(503);
+    expect(res.body.ok).toBeUndefined();
+    expect(res.body.code).toBe('SHEETS_NOT_CONFIGURED');
+    expect(createMock).not.toHaveBeenCalled();
   });
 
   test('POST /api/enquiries returns 503 only when both Google Sheets and MongoDB are unavailable', async () => {

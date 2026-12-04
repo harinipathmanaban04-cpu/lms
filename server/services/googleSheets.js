@@ -20,12 +20,23 @@ const HEADER_ROW = [
 ];
 
 function resolveKeyFilePath() {
-  const raw = config.googleSheets?.keyFile || 'secrets/google-service-account.json';
-  const primary = path.isAbsolute(raw) ? raw : path.resolve(SERVER_ROOT, raw);
-  if (fs.existsSync(primary)) return primary;
-  const renderSecret = '/etc/secrets/google-service-account.json';
-  if (fs.existsSync(renderSecret)) return renderSecret;
-  return primary;
+  const raw = String(config.googleSheets?.keyFile || 'secrets/google-service-account.json').trim();
+  const candidates = [];
+  if (path.isAbsolute(raw)) {
+    candidates.push(raw);
+  } else {
+    candidates.push(path.resolve(SERVER_ROOT, raw));
+    candidates.push(path.posix.join('/etc/secrets', raw.replace(/\\/g, '/')));
+    candidates.push(path.posix.join('/etc/secrets', path.posix.basename(raw.replace(/\\/g, '/'))));
+  }
+  const defaultRenderSecret = '/etc/secrets/google-service-account.json';
+  if (!candidates.includes(defaultRenderSecret)) {
+    candidates.push(defaultRenderSecret);
+  }
+  for (const candidate of candidates) {
+    if (candidate && fs.existsSync(candidate)) return candidate;
+  }
+  return candidates[0];
 }
 
 function parseServiceAccountJson(raw) {
@@ -79,7 +90,7 @@ export function loadServiceAccountMeta() {
   return {
     keyFile,
     clientEmail: parsed.client_email,
-    privateKey: parsed.private_key,
+    privateKey: String(parsed.private_key).replace(/\\n/g, '\n'),
     projectId: parsed.project_id || '',
   };
 }
@@ -114,19 +125,97 @@ export async function getSheetsClient() {
     throw new Error('GOOGLE_SPREADSHEET_ID is not configured in server/.env');
   }
   const { keyFile, clientEmail, privateKey } = loadServiceAccountMeta();
-  if (!cachedClient || cachedKeyPath !== keyFile) {
+  const cacheKey = `${keyFile}|${clientEmail}`;
+  if (!cachedClient || cachedKeyPath !== cacheKey) {
     const auth = new google.auth.JWT({
       email: clientEmail,
       key: privateKey,
       scopes: SCOPES,
     });
     cachedClient = google.sheets({ version: 'v4', auth });
-    cachedKeyPath = keyFile;
+    cachedKeyPath = cacheKey;
   }
   return {
     sheets: cachedClient,
     spreadsheetId,
     sheetTab: config.googleSheets?.sheetTab || 'Sheet1',
+  };
+}
+
+export function classifyGoogleSheetsError(err) {
+  const apiError = err?.response?.data?.error;
+  const googleStatus = err?.response?.status || err?.status || err?.code;
+  const rawMsg = String(apiError?.message || err?.message || err || 'Unknown Google Sheets error');
+  const lower = rawMsg.toLowerCase();
+
+  if (
+    googleStatus === 401 ||
+    lower.includes('invalid_grant') ||
+    lower.includes('unauthenticated') ||
+    lower.includes('invalid jwt') ||
+    lower.includes('error:1e08010c') ||
+    lower.includes('private_key') ||
+    lower.includes('client_email')
+  ) {
+    return {
+      category: 'GOOGLE_AUTH_ERROR',
+      code: 'SHEETS_AUTH_ERROR',
+      httpStatus: 502,
+      googleStatus,
+      message: 'Google service account authentication failed',
+    };
+  }
+  if (
+    googleStatus === 403 ||
+    lower.includes('permission_denied') ||
+    lower.includes('does not have permission') ||
+    lower.includes('insufficient permission')
+  ) {
+    return {
+      category: 'GOOGLE_PERMISSION_DENIED',
+      code: 'SHEETS_PERMISSION_DENIED',
+      httpStatus: 502,
+      googleStatus,
+      message: 'Service account lacks Editor permission on the target spreadsheet or Google Sheets API is disabled',
+    };
+  }
+  if (
+    googleStatus === 404 ||
+    lower.includes('requested entity was not found') ||
+    lower.includes('not_found')
+  ) {
+    return {
+      category: 'SPREADSHEET_NOT_FOUND',
+      code: 'SHEETS_SPREADSHEET_NOT_FOUND',
+      httpStatus: 502,
+      googleStatus,
+      message: 'Configured Google Spreadsheet ID was not found',
+    };
+  }
+  if (lower.includes('unable to parse range') || lower.includes('sheet tab')) {
+    return {
+      category: 'SHEET_TAB_NOT_FOUND',
+      code: 'SHEETS_TAB_NOT_FOUND',
+      httpStatus: 502,
+      googleStatus,
+      message: `Configured sheet tab "${config.googleSheets?.sheetTab || 'Sheet1'}" does not exist in the spreadsheet`,
+    };
+  }
+  if (googleStatus === 429) {
+    return {
+      category: 'GOOGLE_RATE_LIMITED',
+      code: 'SHEETS_RATE_LIMITED',
+      httpStatus: 503,
+      googleStatus,
+      message: 'Google Sheets API rate limit exceeded',
+    };
+  }
+  return {
+    category: 'GOOGLE_SHEETS_API_ERROR',
+    code: 'SHEETS_SAVE_FAILED',
+    httpStatus: 502,
+    googleStatus,
+    message: rawMsg,
   };
 }
 
@@ -147,6 +236,88 @@ export async function verifySpreadsheetAccess() {
     tabs,
     serviceAccountEmail: clientEmail,
   };
+}
+
+export async function getEnquiryDiagnostics({ dbStatus = 'unknown' } = {}) {
+  const spreadsheetId = config.googleSheets?.spreadsheetId || '';
+  const sheetTab = config.googleSheets?.sheetTab || 'Sheet1';
+  let credentialsLoaded = false;
+  let credentialSource = null;
+  let serviceAccountEmail = '';
+  let credentialError;
+
+  try {
+    const meta = loadServiceAccountMeta();
+    credentialsLoaded = true;
+    credentialSource = meta.keyFile;
+    serviceAccountEmail = meta.clientEmail;
+  } catch (err) {
+    credentialError = err?.message || 'Service account credentials unavailable';
+  }
+
+  const googleSheetsConfiguredFlag = Boolean(spreadsheetId && credentialsLoaded);
+
+  if (!googleSheetsConfiguredFlag) {
+    return {
+      ok: false,
+      googleSheetsConfigured: false,
+      credentialsLoaded,
+      credentialSource,
+      spreadsheetId,
+      spreadsheetAccessible: false,
+      spreadsheetTitle: '',
+      sheetTab,
+      tabExists: false,
+      tabs: [],
+      serviceAccountEmail,
+      database: dbStatus,
+      errorCategory: !spreadsheetId ? 'MISSING_SPREADSHEET_ID' : 'MISSING_CREDENTIALS',
+      error: !spreadsheetId ? 'GOOGLE_SPREADSHEET_ID is not set' : credentialError,
+    };
+  }
+
+  try {
+    const access = await verifySpreadsheetAccess();
+    const ok = Boolean(access.ok && access.tabExists);
+    return {
+      ok,
+      googleSheetsConfigured: true,
+      credentialsLoaded: true,
+      credentialSource,
+      spreadsheetId: access.spreadsheetId || spreadsheetId,
+      spreadsheetAccessible: true,
+      spreadsheetTitle: access.title || '',
+      sheetTab: access.sheetTab || sheetTab,
+      tabExists: Boolean(access.tabExists),
+      tabs: access.tabs || [],
+      serviceAccountEmail: access.serviceAccountEmail || serviceAccountEmail,
+      database: dbStatus,
+      ...(access.tabExists
+        ? {}
+        : {
+            errorCategory: 'SHEET_TAB_NOT_FOUND',
+            error: `Sheet tab "${access.sheetTab || sheetTab}" does not exist in spreadsheet`,
+          }),
+    };
+  } catch (err) {
+    const classified = classifyGoogleSheetsError(err);
+    return {
+      ok: false,
+      googleSheetsConfigured: true,
+      credentialsLoaded: true,
+      credentialSource,
+      spreadsheetId,
+      spreadsheetAccessible: false,
+      spreadsheetTitle: '',
+      sheetTab,
+      tabExists: false,
+      tabs: [],
+      serviceAccountEmail,
+      database: dbStatus,
+      errorCategory: classified.category,
+      error: classified.message,
+    };
+  }
 }
 
 async function ensureHeaders(sheets, spreadsheetId, sheetTab) {
@@ -200,11 +371,16 @@ export async function appendEnrollmentToSheet({
     requestBody: { values: [row] },
   });
 
+  const updatedRange = appendRes.data?.updates?.updatedRange;
+  if (!updatedRange) {
+    throw new Error('Google Sheets append did not return an updatedRange confirmation');
+  }
+
   return {
     ok: true,
     enquiryId,
     date,
     status,
-    updatedRange: appendRes.data?.updates?.updatedRange || `${sheetTab}!A:I`,
+    updatedRange,
   };
 }

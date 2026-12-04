@@ -132,7 +132,10 @@ export default function CourseInquiryModal({ modalState, onClose }) {
         courseTrack: activeCourse.title,
         message: cleanMessage,
       });
-      setEnquiryId(res?.enquiry?.enquiryId || '');
+      if (!res?.ok || !res?.enquiry?.enquiryId) {
+        throw new Error(res?.message || 'Could not confirm enquiry storage. Please try again.');
+      }
+      setEnquiryId(res.enquiry.enquiryId);
       setSubmitted(true);
     } catch (err) {
       setSubmitError(err?.message || 'Could not submit your enquiry. Please try again.');
