@@ -21,10 +21,53 @@ const HEADER_ROW = [
 
 function resolveKeyFilePath() {
   const raw = config.googleSheets?.keyFile || 'secrets/google-service-account.json';
-  return path.isAbsolute(raw) ? raw : path.resolve(SERVER_ROOT, raw);
+  const primary = path.isAbsolute(raw) ? raw : path.resolve(SERVER_ROOT, raw);
+  if (fs.existsSync(primary)) return primary;
+  const renderSecret = '/etc/secrets/google-service-account.json';
+  if (fs.existsSync(renderSecret)) return renderSecret;
+  return primary;
+}
+
+function parseServiceAccountJson(raw) {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return null;
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    try {
+      return JSON.parse(Buffer.from(trimmed, 'base64').toString('utf8'));
+    } catch {
+      throw new Error('GOOGLE_SERVICE_ACCOUNT_JSON is not valid JSON or base64-encoded JSON');
+    }
+  }
 }
 
 export function loadServiceAccountMeta() {
+  const inlineJson = config.googleSheets?.serviceAccountJson;
+  if (inlineJson) {
+    const parsed = parseServiceAccountJson(inlineJson);
+    if (!parsed?.client_email || !parsed?.private_key) {
+      throw new Error('GOOGLE_SERVICE_ACCOUNT_JSON is missing client_email or private_key');
+    }
+    return {
+      keyFile: 'env:GOOGLE_SERVICE_ACCOUNT_JSON',
+      clientEmail: parsed.client_email,
+      privateKey: String(parsed.private_key).replace(/\\n/g, '\n'),
+      projectId: parsed.project_id || '',
+    };
+  }
+
+  const envEmail = config.googleSheets?.clientEmail;
+  const envKey = config.googleSheets?.privateKey;
+  if (envEmail && envKey) {
+    return {
+      keyFile: 'env:GOOGLE_CLIENT_EMAIL',
+      clientEmail: envEmail,
+      privateKey: String(envKey).replace(/\\n/g, '\n'),
+      projectId: '',
+    };
+  }
+
   const keyFile = resolveKeyFilePath();
   if (!fs.existsSync(keyFile)) {
     throw new Error(`Google Service Account JSON key not found at ${keyFile}`);
@@ -41,14 +84,20 @@ export function loadServiceAccountMeta() {
   };
 }
 
-export function googleSheetsConfigured() {
-  try {
-    if (!config.googleSheets?.spreadsheetId) return false;
-    loadServiceAccountMeta();
-    return true;
-  } catch {
-    return false;
+export function getGoogleSheetsConfigStatus() {
+  if (!config.googleSheets?.spreadsheetId) {
+    return { configured: false, reason: 'GOOGLE_SPREADSHEET_ID is not set' };
   }
+  try {
+    const meta = loadServiceAccountMeta();
+    return { configured: true, source: meta.keyFile };
+  } catch (err) {
+    return { configured: false, reason: err?.message || 'Service account credentials unavailable' };
+  }
+}
+
+export function googleSheetsConfigured() {
+  return getGoogleSheetsConfigStatus().configured;
 }
 
 let cachedClient = null;

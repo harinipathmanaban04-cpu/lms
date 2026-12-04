@@ -20,6 +20,9 @@ export function errorHandler(err, _req, res, _next) {
   }
   if (err?.name === 'CastError') return res.status(400).json({ message: 'Invalid identifier' });
   if (err?.name === 'ValidationError') return res.status(400).json({ message: err.message });
+  if (typeof err?.code === 'string' && err.code.startsWith('ERR_ERL_')) {
+    console.error(`[rate-limit] ${err.code}: ${err.message}`);
+  }
   const status = err.status || 500;
   if (status >= 500 && process.env.NODE_ENV !== 'test') console.error(err);
   const exposeMessage = err instanceof ApiError || status < 500;

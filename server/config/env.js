@@ -43,6 +43,9 @@ export const config = {
     sheetTab: (process.env.GOOGLE_SHEET_NAME || process.env.GOOGLE_SHEETS_TAB || 'Sheet1').trim(),
     keyFile: (process.env.GOOGLE_SERVICE_ACCOUNT_KEY_PATH || process.env.GOOGLE_SERVICE_ACCOUNT_KEY_FILE || '').trim()
       || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../secrets/google-service-account.json'),
+    serviceAccountJson: (process.env.GOOGLE_SERVICE_ACCOUNT_JSON || '').trim(),
+    clientEmail: (process.env.GOOGLE_CLIENT_EMAIL || '').trim(),
+    privateKey: (process.env.GOOGLE_PRIVATE_KEY || '').trim(),
   },
   jitsiDomain: process.env.JITSI_DOMAIN || '8x8.vc',
   jaas: {

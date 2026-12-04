@@ -1,8 +1,8 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import rateLimit from 'express-rate-limit';
 import { User } from '../models/User.js';
 import { signAccess, signMedia, authenticate } from '../middleware/auth.js';
+import { createRateLimiter } from '../middleware/rateLimit.js';
 import { asyncHandler, validate, ApiError } from '../utils/http.js';
 import { logActivity } from '../services/activity.js';
 import { trainerOfStudent } from '../services/access.js';
@@ -10,11 +10,9 @@ import { config } from '../config/env.js';
 
 const router = Router();
 
-const loginLimiter = rateLimit({
+const loginLimiter = createRateLimiter('auth-login', {
   windowMs: 15 * 60 * 1000,
   limit: config.isTest ? 1000 : 30,
-  standardHeaders: true,
-  legacyHeaders: false,
   message: { message: 'Too many login attempts. Please try again in a few minutes.' },
 });
 

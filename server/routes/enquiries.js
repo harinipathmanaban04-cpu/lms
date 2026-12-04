@@ -1,12 +1,15 @@
+import crypto from 'node:crypto';
 import { Router } from 'express';
-import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import { authenticate, requireRole } from '../middleware/auth.js';
+import { createRateLimiter } from '../middleware/rateLimit.js';
 import { asyncHandler, validate, ApiError } from '../utils/http.js';
 import { config } from '../config/env.js';
+import { isDbReady } from '../config/db.js';
+import { Enquiry } from '../models/Enquiry.js';
 import {
   appendEnrollmentToSheet,
-  googleSheetsConfigured,
+  getGoogleSheetsConfigStatus,
   verifySpreadsheetAccess,
 } from '../services/googleSheets.js';
 
@@ -35,11 +38,9 @@ function pruneExpiredEnquiries(now = Date.now()) {
   }
 }
 
-const enquiryLimiter = rateLimit({
+const enquiryLimiter = createRateLimiter('enquiries', {
   windowMs: 15 * 60 * 1000,
   limit: config.isTest ? 10000 : 30,
-  standardHeaders: true,
-  legacyHeaders: false,
   message: { message: 'Too many enquiries submitted. Please wait a few minutes and try again.' },
 });
 
@@ -62,8 +63,11 @@ router.post(
   enquiryLimiter,
   validate(enquirySchema),
   asyncHandler(async (req, res) => {
-    if (!googleSheetsConfigured()) {
-      console.error('[enquiries] Google Sheets integration is not configured');
+    const sheetsStatus = getGoogleSheetsConfigStatus();
+    const dbReady = isDbReady();
+
+    if (!sheetsStatus.configured && !dbReady) {
+      console.error(`[enquiries] Enquiry storage unavailable: Google Sheets (${sheetsStatus.reason}) and MongoDB disconnected`);
       throw new ApiError(503, 'Enquiry service is temporarily unavailable. Please try again shortly.');
     }
 
@@ -79,14 +83,60 @@ router.post(
     }
 
     let saved;
-    try {
-      saved = await appendEnrollmentToSheet(req.body);
-      recentEnquiries.set(dedupKey, now);
-      console.info(`[enquiries] Saved ${saved.enquiryId} (${req.body.courseTrack}) to ${saved.updatedRange}`);
-    } catch (err) {
-      console.error('[enquiries] Failed to append enquiry to Google Sheets:', err?.message || err);
-      throw new ApiError(502, 'Could not save your enquiry right now. Please try again or contact us via WhatsApp.');
+    if (sheetsStatus.configured) {
+      try {
+        saved = await appendEnrollmentToSheet(req.body);
+        console.info(`[enquiries] Saved ${saved.enquiryId} (${req.body.courseTrack}) to ${saved.updatedRange}`);
+      } catch (err) {
+        console.error('[enquiries] Failed to append enquiry to Google Sheets:', err?.message || err);
+        throw new ApiError(502, 'Could not save your enquiry right now. Please try again or contact us via WhatsApp.');
+      }
+
+      if (dbReady) {
+        try {
+          await Enquiry.create({
+            enquiryId: saved.enquiryId,
+            fullName: req.body.fullName,
+            phone: req.body.phone,
+            email: req.body.email,
+            programDuration: req.body.programDuration,
+            courseTrack: req.body.courseTrack,
+            message: req.body.message,
+            status: saved.status,
+            storageTarget: 'both',
+            updatedRange: saved.updatedRange || '',
+          });
+        } catch (dbErr) {
+          console.warn('[enquiries] Google Sheets saved, but MongoDB mirror failed:', dbErr?.message || dbErr);
+        }
+      }
+    } else {
+      const enquiryId = `ENQ-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+      const date = new Date().toISOString();
+      const status = 'New';
+      try {
+        await Enquiry.create({
+          enquiryId,
+          fullName: req.body.fullName,
+          phone: req.body.phone,
+          email: req.body.email,
+          programDuration: req.body.programDuration,
+          courseTrack: req.body.courseTrack,
+          message: req.body.message,
+          status,
+          storageTarget: 'mongodb',
+        });
+        saved = { ok: true, enquiryId, date, status, updatedRange: 'mongodb:enquiries' };
+        console.info(
+          `[enquiries] Saved ${saved.enquiryId} (${req.body.courseTrack}) to MongoDB (Google Sheets not configured: ${sheetsStatus.reason})`
+        );
+      } catch (dbErr) {
+        console.error('[enquiries] Failed to save enquiry to MongoDB:', dbErr?.message || dbErr);
+        throw new ApiError(502, 'Could not save your enquiry right now. Please try again or contact us via WhatsApp.');
+      }
     }
+
+    recentEnquiries.set(dedupKey, now);
 
     const enquiry = {
       enquiryId: saved.enquiryId,

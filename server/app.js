@@ -1,13 +1,13 @@
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
-import rateLimit from 'express-rate-limit';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { config, corsOrigins, cloudinaryEnabled, r2Enabled } from './config/env.js';
 import { isDbReady } from './config/db.js';
 import { notFound, errorHandler } from './middleware/error.js';
+import { createRateLimiter } from './middleware/rateLimit.js';
 import { PUBLIC_DIR } from './services/storage.js';
 import { geminiConfigured } from './services/gemini.js';
 
@@ -45,7 +45,14 @@ export function createApp() {
   app.options('*', cors(corsOptions));
   app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
   app.use(express.json({ limit: '1mb' }));
-  app.use('/api', rateLimit({ windowMs: 60 * 1000, limit: config.isTest ? 100000 : 600, standardHeaders: true, legacyHeaders: false, message: { message: 'Too many requests, please slow down.' } }));
+  app.use(
+    '/api',
+    createRateLimiter('api', {
+      windowMs: 60 * 1000,
+      limit: config.isTest ? 100000 : 600,
+      message: { message: 'Too many requests, please slow down.' },
+    })
+  );
 
   // Only public images (avatars, course covers) are served statically; everything else goes through authorised routes.
   app.use('/uploads/public', express.static(PUBLIC_DIR, { maxAge: '7d', index: false, dotfiles: 'deny' }));

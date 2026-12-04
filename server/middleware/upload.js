@@ -1,5 +1,5 @@
 import multer from 'multer';
-import rateLimit from 'express-rate-limit';
+import { createRateLimiter } from './rateLimit.js';
 import os from 'os';
 import path from 'path';
 import fs from 'fs';
@@ -140,11 +140,9 @@ async function validateUploadedFile(file) {
   }
 }
 
-export const uploadLimiter = rateLimit({
+export const uploadLimiter = createRateLimiter('upload', {
   windowMs: 15 * 60 * 1000,
   limit: config.isTest ? 10000 : 60,
-  standardHeaders: true,
-  legacyHeaders: false,
   skip: (req) => !req.is('multipart/form-data'),
   message: { message: 'Too many file uploads. Please wait a few minutes and try again.' },
 });
