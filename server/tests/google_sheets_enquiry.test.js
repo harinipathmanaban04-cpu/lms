@@ -324,12 +324,15 @@ describe('Google Sheets Enrollment & Enquiry API', () => {
     expect(diag).toMatchObject({
       ok: true,
       googleSheetsConfigured: true,
+      serviceAccountFileExists: true,
       credentialsLoaded: true,
+      authenticationSuccessful: true,
       spreadsheetId: 'test-spreadsheet-id',
       spreadsheetAccessible: true,
       spreadsheetTitle: 'LearningHub Enquiries',
       sheetTab: 'Sheet1',
       tabExists: true,
+      sheetTabExists: true,
       serviceAccountEmail: 'learninghub-sheets@learninghub-integration-516105.iam.gserviceaccount.com',
       database: 'connected',
     });

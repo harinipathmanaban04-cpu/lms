@@ -241,6 +241,8 @@ export async function verifySpreadsheetAccess() {
 export async function getEnquiryDiagnostics({ dbStatus = 'unknown' } = {}) {
   const spreadsheetId = config.googleSheets?.spreadsheetId || '';
   const sheetTab = config.googleSheets?.sheetTab || 'Sheet1';
+  const resolvedKeyFile = resolveKeyFilePath();
+  const serviceAccountFileExists = Boolean(resolvedKeyFile && fs.existsSync(resolvedKeyFile));
   let credentialsLoaded = false;
   let credentialSource = null;
   let serviceAccountEmail = '';
@@ -261,13 +263,16 @@ export async function getEnquiryDiagnostics({ dbStatus = 'unknown' } = {}) {
     return {
       ok: false,
       googleSheetsConfigured: false,
+      serviceAccountFileExists,
       credentialsLoaded,
+      authenticationSuccessful: false,
       credentialSource,
       spreadsheetId,
       spreadsheetAccessible: false,
       spreadsheetTitle: '',
       sheetTab,
       tabExists: false,
+      sheetTabExists: false,
       tabs: [],
       serviceAccountEmail,
       database: dbStatus,
@@ -282,13 +287,16 @@ export async function getEnquiryDiagnostics({ dbStatus = 'unknown' } = {}) {
     return {
       ok,
       googleSheetsConfigured: true,
+      serviceAccountFileExists,
       credentialsLoaded: true,
+      authenticationSuccessful: true,
       credentialSource,
       spreadsheetId: access.spreadsheetId || spreadsheetId,
       spreadsheetAccessible: true,
       spreadsheetTitle: access.title || '',
       sheetTab: access.sheetTab || sheetTab,
       tabExists: Boolean(access.tabExists),
+      sheetTabExists: Boolean(access.tabExists),
       tabs: access.tabs || [],
       serviceAccountEmail: access.serviceAccountEmail || serviceAccountEmail,
       database: dbStatus,
@@ -304,13 +312,16 @@ export async function getEnquiryDiagnostics({ dbStatus = 'unknown' } = {}) {
     return {
       ok: false,
       googleSheetsConfigured: true,
+      serviceAccountFileExists,
       credentialsLoaded: true,
+      authenticationSuccessful: classified.category !== 'GOOGLE_AUTH_ERROR',
       credentialSource,
       spreadsheetId,
       spreadsheetAccessible: false,
       spreadsheetTitle: '',
       sheetTab,
       tabExists: false,
+      sheetTabExists: false,
       tabs: [],
       serviceAccountEmail,
       database: dbStatus,
