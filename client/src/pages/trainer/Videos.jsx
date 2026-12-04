@@ -1365,29 +1365,29 @@ export default function Videos() {
   if (error && !data) return <ErrorState message={error} onRetry={reload} />;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 max-w-full overflow-x-hidden">
       <PageHeader
         title="Videos & Quizzes"
         subtitle="Upload lesson videos and create quizzes independently — publish each on its own schedule."
         actions={
-          <>
-            <Select className="w-44" value={course} onChange={(e) => { setCourse(e.target.value); setChapter(''); }}>
+          <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
+            <Select className="w-full sm:w-44" value={course} onChange={(e) => { setCourse(e.target.value); setChapter(''); }}>
               <option value="">All courses</option>
               {cl.map((c) => <option key={c._id} value={c._id}>{c.title}</option>)}
             </Select>
-            <Select className="w-40" value={chapter} onChange={(e) => setChapter(e.target.value)}>
+            <Select className="w-full sm:w-40" value={chapter} onChange={(e) => setChapter(e.target.value)}>
               <option value="">All chapters</option>
               {chapters.map((ch) => <option key={ch} value={ch}>{ch}</option>)}
             </Select>
-            <Select className="w-36" value={status} onChange={(e) => setStatus(e.target.value)}>
+            <Select className="w-full sm:w-36" value={status} onChange={(e) => setStatus(e.target.value)}>
               <option value="">All status</option>
               <option value="published">Published</option>
               <option value="draft">Draft</option>
             </Select>
-            <button type="button" className="btn-primary" onClick={() => setModal({ type: 'selectStudents' })}>
+            <button type="button" className="btn-primary w-full sm:w-auto justify-center" onClick={() => setModal({ type: 'selectStudents' })}>
               <Users className="h-4 w-4" />Select Student
             </button>
-          </>
+          </div>
         }
       />
 
@@ -1409,82 +1409,88 @@ export default function Videos() {
         ) : (
           <ul className="divide-y divide-[#DFECEB]">
             {specialVideos.map((v) => (
-              <li key={v._id} className="px-5 py-3.5 flex flex-wrap items-center gap-x-4 gap-y-2.5 hover:bg-[#F1FAF9] transition">
-                <button
-                  type="button"
-                  onClick={() => setModal({ type: 'previewVideo', video: v })}
-                  className="h-11 w-16 rounded-xl bg-blue-50 border border-blue-200 text-blue-600 grid place-items-center shrink-0 hover:bg-blue-600 hover:text-white transition cursor-pointer"
-                  title="Preview video"
-                >
-                  <Film className="h-5 w-5" />
-                </button>
-                <div className="min-w-[220px] flex-1">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <p className="font-semibold text-[#142B38]">{v.title}</p>
-                    <Badge tone="blue">#{v.sequence}</Badge>
-                    {v.uploadedByName && <Badge tone="slate">From {v.uploadedByName}</Badge>}
+              <li key={v._id} className="px-4 sm:px-5 py-3.5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3.5 hover:bg-[#F7FCFC] transition-colors">
+                <div className="flex items-start sm:items-center gap-3.5 min-w-0 flex-1">
+                  <button
+                    type="button"
+                    onClick={() => setModal({ type: 'previewVideo', video: v })}
+                    className="h-11 w-14 rounded-xl bg-blue-50 border border-blue-200 text-blue-600 grid place-items-center shrink-0 hover:bg-blue-600 hover:text-white transition cursor-pointer"
+                    title="Preview video"
+                  >
+                    <Film className="h-5 w-5" />
+                  </button>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <p className="text-sm font-semibold text-[#142B38] truncate">{v.title}</p>
+                      <Badge tone="blue">#{v.sequence}</Badge>
+                      {v.uploadedByName && <Badge tone="slate">From {v.uploadedByName}</Badge>}
+                    </div>
+                    <p className="text-xs text-[#667984] mt-0.5 truncate">
+                      {v.course?.title} · {v.chapterTitle} · {duration(v.durationSec)} · Uploaded {fmtDate(v.createdAt)}
+                    </p>
+                    {v.description && <p className="text-xs text-[#8CA0AB] line-clamp-1 mt-0.5">{v.description}</p>}
+                    {v.rejectionReason && <p className="text-xs text-rose-600 mt-0.5">Rejection reason: {v.rejectionReason}</p>}
                   </div>
-                  <p className="text-xs text-[#667984] mt-0.5">
-                    {v.course?.title} · {v.chapterTitle} · {duration(v.durationSec)} · Uploaded {fmtDate(v.createdAt)}
-                  </p>
-                  {v.description && <p className="text-xs text-[#8CA0AB] line-clamp-1 mt-0.5">{v.description}</p>}
-                  {v.rejectionReason && <p className="text-xs text-rose-600 mt-0.5">Rejection reason: {v.rejectionReason}</p>}
                 </div>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <StatusBadge status={v.specialStatus || v.status} />
-                  {v.quiz ? (
-                    <Badge tone={v.quiz.status === 'published' ? 'green' : 'amber'}>
-                      Quiz ({v.quiz.questionCount}/5)
-                    </Badge>
-                  ) : (
-                    <Badge tone="slate">Quiz Not Added</Badge>
-                  )}
-                </div>
-                <div className="flex items-center gap-1.5 ml-auto flex-wrap">
-                  <button type="button" className="btn-ghost btn-sm !px-2" title="Move up" onClick={() => act(() => api.post(`/trainer/videos/${v._id}/move`, { direction: 'up' }))}>
-                    <ArrowUp className="h-3.5 w-3.5" />
-                  </button>
-                  <button type="button" className="btn-ghost btn-sm !px-2" title="Move down" onClick={() => act(() => api.post(`/trainer/videos/${v._id}/move`, { direction: 'down' }))}>
-                    <ArrowDown className="h-3.5 w-3.5" />
-                  </button>
-                  <button type="button" className="btn-soft btn-sm" onClick={() => setModal({ type: 'previewVideo', video: v })}>
-                    <Eye className="h-3.5 w-3.5" />Preview
-                  </button>
-                  {v.specialStatus === 'AWAITING_TRAINER_REVIEW' && (
-                    <>
-                      <button type="button" className="btn-soft btn-sm text-emerald-700" onClick={() => act(() => api.post(`/trainer/videos/${v._id}/approve`), 'Video approved')}>
-                        <CheckCircle2 className="h-3.5 w-3.5" />Approve
-                      </button>
-                      <button type="button" className="btn-ghost btn-sm text-rose-600" onClick={() => { setRejectTarget(v); setRejectReason(''); }}>
-                        <X className="h-3.5 w-3.5" />Reject
-                      </button>
-                    </>
-                  )}
-                  <button type="button" className="btn-soft btn-sm" onClick={() => setModal({ type: 'quizReview', video: v, initialTab: 'edit' })}>
-                    <Plus className="h-3.5 w-3.5" />{v.quiz ? 'Edit Quiz' : 'Add Quiz'}
-                  </button>
-                  {v.status === 'published' ? (
-                    <button type="button" className="btn-ghost btn-sm" onClick={() => act(() => api.post(`/trainer/videos/${v._id}/unpublish`, { independent: !v.quiz }), 'Video unpublished')}>
-                      <EyeOff className="h-3.5 w-3.5" />Unpublish
+
+                <div className="flex flex-wrap items-center gap-2 lg:justify-end lg:shrink-0">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <StatusBadge status={v.specialStatus || v.status} />
+                    {v.quiz ? (
+                      <Badge tone={v.quiz.status === 'published' ? 'green' : 'amber'}>
+                        Quiz ({v.quiz.questionCount}/5)
+                      </Badge>
+                    ) : (
+                      <Badge tone="slate">Quiz Not Added</Badge>
+                    )}
+                  </div>
+                  <span className="hidden lg:block h-5 w-px bg-[#DFECEB] mx-0.5" aria-hidden="true" />
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <button type="button" className="btn-ghost btn-sm h-8 w-8 !p-0 rounded-lg justify-center" title="Move up" onClick={() => act(() => api.post(`/trainer/videos/${v._id}/move`, { direction: 'up' }))}>
+                      <ArrowUp className="h-3.5 w-3.5" />
                     </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className="btn-primary btn-sm"
-                      onClick={() => {
-                        if (selectedStudentIds.length === 0) {
-                          toast.error('Please select students before publishing this video.');
-                          return;
-                        }
-                        act(
-                          () => api.post(`/trainer/videos/${v._id}/publish`, { independent: !v.quiz, assignedStudents: selectedStudentIds }),
-                          `Published "${v.title}" to ${selectedStudentIds.length} selected student${selectedStudentIds.length === 1 ? '' : 's'}.`
-                        );
-                      }}
-                    >
-                      <Rocket className="h-3.5 w-3.5" />Publish
+                    <button type="button" className="btn-ghost btn-sm h-8 w-8 !p-0 rounded-lg justify-center" title="Move down" onClick={() => act(() => api.post(`/trainer/videos/${v._id}/move`, { direction: 'down' }))}>
+                      <ArrowDown className="h-3.5 w-3.5" />
                     </button>
-                  )}
+                    <button type="button" className="btn-soft btn-sm h-8 !px-2.5 rounded-lg" onClick={() => setModal({ type: 'previewVideo', video: v })}>
+                      <Eye className="h-3.5 w-3.5" />Preview
+                    </button>
+                    {v.specialStatus === 'AWAITING_TRAINER_REVIEW' && (
+                      <>
+                        <button type="button" className="btn-soft btn-sm h-8 !px-2.5 rounded-lg text-emerald-700" onClick={() => act(() => api.post(`/trainer/videos/${v._id}/approve`), 'Video approved')}>
+                          <CheckCircle2 className="h-3.5 w-3.5" />Approve
+                        </button>
+                        <button type="button" className="btn-ghost btn-sm h-8 !px-2.5 rounded-lg text-rose-600" onClick={() => { setRejectTarget(v); setRejectReason(''); }}>
+                          <X className="h-3.5 w-3.5" />Reject
+                        </button>
+                      </>
+                    )}
+                    <button type="button" className="btn-soft btn-sm h-8 !px-2.5 rounded-lg" onClick={() => setModal({ type: 'quizReview', video: v, initialTab: 'edit' })}>
+                      <Plus className="h-3.5 w-3.5" />{v.quiz ? 'Edit Quiz' : 'Add Quiz'}
+                    </button>
+                    {v.status === 'published' ? (
+                      <button type="button" className="btn-ghost btn-sm h-8 !px-2.5 rounded-lg" onClick={() => act(() => api.post(`/trainer/videos/${v._id}/unpublish`, { independent: !v.quiz }), 'Video unpublished')}>
+                        <EyeOff className="h-3.5 w-3.5" />Unpublish
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn-primary btn-sm h-8 !px-3 rounded-lg"
+                        onClick={() => {
+                          if (selectedStudentIds.length === 0) {
+                            toast.error('Please select students before publishing this video.');
+                            return;
+                          }
+                          act(
+                            () => api.post(`/trainer/videos/${v._id}/publish`, { independent: !v.quiz, assignedStudents: selectedStudentIds }),
+                            `Published "${v.title}" to ${selectedStudentIds.length} selected student${selectedStudentIds.length === 1 ? '' : 's'}.`
+                          );
+                        }}
+                      >
+                        <Rocket className="h-3.5 w-3.5" />Publish
+                      </button>
+                    )}
+                  </div>
                 </div>
               </li>
             ))}
@@ -1546,97 +1552,110 @@ export default function Videos() {
           <div className="divide-y divide-[#DFECEB]">
             {groupedVideos.map((g) => (
               <div key={g.course?._id}>
-                <div className="px-5 py-2.5 bg-[#E6F5F4]/60 border-b border-[#DFECEB] flex items-center justify-between">
-                  <span className="font-bold text-sm text-[#142B38]">{g.course?.title}</span>
-                  <span className="text-xs text-[#667984]">{[...g.chapters.values()].flat().length} videos</span>
+                <div className="px-4 sm:px-5 py-3 bg-[#F2FAF9] border-b border-[#DFECEB] flex items-center justify-between gap-3">
+                  <span className="font-bold text-sm text-[#142B38] truncate">{g.course?.title}</span>
+                  <Badge tone="teal">{[...g.chapters.values()].flat().length} videos</Badge>
                 </div>
                 {[...g.chapters.entries()].map(([ch, vids]) => (
                   <div key={ch}>
-                    <p className="px-5 pt-3.5 pb-1.5 text-xs font-bold uppercase tracking-wider text-[#078F91]">{ch}</p>
+                    <div className="px-4 sm:px-5 pt-3.5 pb-2 border-b border-[#EDF5F5] flex items-center justify-between">
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-[#078F91]">{ch}</p>
+                      <span className="text-[11px] font-medium text-[#667984]">{vids.length} item{vids.length === 1 ? '' : 's'}</span>
+                    </div>
                     <ul className="divide-y divide-[#DFECEB]">
                       {vids.map((v) => (
-                        <li key={v._id} className="px-5 py-3 flex flex-wrap items-center gap-x-4 gap-y-2 hover:bg-[#F1FAF9] transition">
-                          <button
-                            type="button"
-                            onClick={() => setModal({ type: 'previewVideo', video: v })}
-                            className="h-11 w-16 rounded-xl bg-[#E9F7F6] border border-[#078F91]/25 text-[#078F91] grid place-items-center shrink-0 hover:bg-[#078F91] hover:text-white transition cursor-pointer"
-                            title="Preview video"
-                          >
-                            <Film className="h-5 w-5" />
-                          </button>
-                          <div className="min-w-[200px] flex-1">
-                            <p className="font-semibold text-[#142B38] truncate">{v.title}</p>
-                            <p className="text-xs text-[#667984]">
-                              {g.course?.title} · {v.chapterTitle} · {duration(v.durationSec)} · {bytes(v.file?.size)}
-                            </p>
+                        <li key={v._id} className="px-4 sm:px-5 py-3.5 flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3.5 hover:bg-[#F7FCFC] transition-colors">
+                          {/* LEFT SIDE: Thumbnail + Title + Course/Module + Duration/Size */}
+                          <div className="flex items-center gap-3.5 min-w-0 flex-1">
+                            <button
+                              type="button"
+                              onClick={() => setModal({ type: 'previewVideo', video: v })}
+                              className="h-11 w-14 rounded-xl bg-[#E9F7F6] border border-[#078F91]/25 text-[#078F91] grid place-items-center shrink-0 hover:bg-[#078F91] hover:text-white transition cursor-pointer"
+                              title="Preview video"
+                            >
+                              <Film className="h-5 w-5" />
+                            </button>
+                            <div className="min-w-0 flex-1">
+                              <p className="text-sm font-semibold text-[#142B38] truncate leading-snug">{v.title}</p>
+                              <p className="text-xs text-[#667984] mt-0.5 truncate">
+                                {g.course?.title} · {v.chapterTitle} · {duration(v.durationSec)} · {bytes(v.file?.size)}
+                              </p>
+                            </div>
                           </div>
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <StatusBadge status={v.status} />
-                            <Badge tone="teal">
-                              <Users className="h-3 w-3" />
-                              {Array.isArray(v.assignedStudents)
-                                ? `${v.assignedStudents.length} student${v.assignedStudents.length === 1 ? '' : 's'}`
-                                : 'All enrolled'}
-                            </Badge>
-                            {v.quiz ? (
-                              <Badge tone={v.quiz.status === 'published' ? 'green' : 'amber'}>
-                                {v.quiz.status === 'published' ? 'Quiz Published' : 'Quiz Draft'}
+
+                          {/* RIGHT SIDE: Status Badges + Consistent Action Buttons */}
+                          <div className="flex flex-wrap items-center gap-2 xl:justify-end xl:shrink-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <StatusBadge status={v.status} />
+                              <Badge tone="teal">
+                                <Users className="h-3 w-3" />
+                                {Array.isArray(v.assignedStudents)
+                                  ? `${v.assignedStudents.length} student${v.assignedStudents.length === 1 ? '' : 's'}`
+                                  : 'All enrolled'}
                               </Badge>
-                            ) : (
-                              <Badge tone="slate">Quiz Not Added</Badge>
-                            )}
-                          </div>
-                          <div className="flex items-center gap-1.5 ml-auto flex-wrap">
-                            <button type="button" className="btn-ghost btn-sm !px-2" title="Preview video" onClick={() => setModal({ type: 'previewVideo', video: v })}>
-                              <Eye className="h-4 w-4" />
-                            </button>
-                            {!v.quiz ? (
-                              <button type="button" className="btn-soft btn-sm" onClick={() => setModal({ type: 'quizReview', video: v, initialTab: 'edit' })}>
-                                <Plus className="h-3.5 w-3.5" />Add Quiz
+                              {v.quiz ? (
+                                <Badge tone={v.quiz.status === 'published' ? 'green' : 'amber'}>
+                                  {v.quiz.status === 'published' ? 'Quiz Published' : 'Quiz Draft'}
+                                </Badge>
+                              ) : (
+                                <Badge tone="slate">Quiz Not Added</Badge>
+                              )}
+                            </div>
+
+                            <span className="hidden xl:block h-5 w-px bg-[#DFECEB] mx-0.5" aria-hidden="true" />
+
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <button type="button" className="btn-ghost btn-sm h-8 w-8 !p-0 rounded-lg justify-center" title="Preview video" aria-label="Preview video" onClick={() => setModal({ type: 'previewVideo', video: v })}>
+                                <Eye className="h-3.5 w-3.5" />
                               </button>
-                            ) : (
-                              <>
-                                <button type="button" className="btn-soft btn-sm" onClick={() => setModal({ type: 'quizReview', video: v, initialTab: 'edit' })}>
-                                  <ListChecks className="h-3.5 w-3.5" />Edit Quiz
+                              {!v.quiz ? (
+                                <button type="button" className="btn-soft btn-sm h-8 !px-2.5 rounded-lg" onClick={() => setModal({ type: 'quizReview', video: v, initialTab: 'edit' })}>
+                                  <Plus className="h-3.5 w-3.5" />Add Quiz
                                 </button>
-                                <button type="button" className="btn-ghost btn-sm" onClick={() => setModal({ type: 'quizReview', video: v, initialTab: 'preview' })}>
-                                  <Eye className="h-3.5 w-3.5" />Preview Quiz
+                              ) : (
+                                <>
+                                  <button type="button" className="btn-soft btn-sm h-8 !px-2.5 rounded-lg" onClick={() => setModal({ type: 'quizReview', video: v, initialTab: 'edit' })}>
+                                    <ListChecks className="h-3.5 w-3.5" />Edit Quiz
+                                  </button>
+                                  <button type="button" className="btn-ghost btn-sm h-8 !px-2.5 rounded-lg" onClick={() => setModal({ type: 'quizReview', video: v, initialTab: 'preview' })}>
+                                    <Eye className="h-3.5 w-3.5" />Preview Quiz
+                                  </button>
+                                </>
+                              )}
+                              {v.status === 'published' ? (
+                                <button type="button" className="btn-ghost btn-sm h-8 !px-2.5 rounded-lg" onClick={() => act(() => api.post(`/trainer/videos/${v._id}/unpublish`, { independent: true }), 'Video unpublished')}>
+                                  <EyeOff className="h-3.5 w-3.5" />Unpublish Video
                                 </button>
-                              </>
-                            )}
-                            {v.status === 'published' ? (
-                              <button type="button" className="btn-ghost btn-sm" onClick={() => act(() => api.post(`/trainer/videos/${v._id}/unpublish`, { independent: true }), 'Video unpublished')}>
-                                <EyeOff className="h-3.5 w-3.5" />Unpublish Video
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="btn-primary btn-sm h-8 !px-3 rounded-lg"
+                                  onClick={() => {
+                                    if (selectedStudentIds.length === 0) {
+                                      toast.error('Please select students before publishing this video.');
+                                      return;
+                                    }
+                                    act(
+                                      () => api.post(`/trainer/videos/${v._id}/publish`, { independent: true, assignedStudents: selectedStudentIds }),
+                                      `Published "${v.title}" to ${selectedStudentIds.length} selected student${selectedStudentIds.length === 1 ? '' : 's'}.`
+                                    );
+                                  }}
+                                >
+                                  <Rocket className="h-3.5 w-3.5" />Publish Video
+                                </button>
+                              )}
+                              <button type="button" className="btn-ghost btn-sm h-8 !px-2.5 rounded-lg" title="Edit video" onClick={() => setModal({ type: 'editVideo', video: v })}>
+                                <Pencil className="h-3.5 w-3.5" /><span className="hidden sm:inline">Edit</span>
                               </button>
-                            ) : (
-                              <button
-                                type="button"
-                                className="btn-primary btn-sm"
-                                onClick={() => {
-                                  if (selectedStudentIds.length === 0) {
-                                    toast.error('Please select students before publishing this video.');
-                                    return;
-                                  }
-                                  act(
-                                    () => api.post(`/trainer/videos/${v._id}/publish`, { independent: true, assignedStudents: selectedStudentIds }),
-                                    `Published "${v.title}" to ${selectedStudentIds.length} selected student${selectedStudentIds.length === 1 ? '' : 's'}.`
-                                  );
-                                }}
-                              >
-                                <Rocket className="h-3.5 w-3.5" />Publish Video
+                              <button type="button" className="btn-danger btn-sm h-8 !px-2.5 rounded-lg" title="Delete video" onClick={() => confirmDeleteVideo(v, g.course?.title)}>
+                                <Trash2 className="h-3.5 w-3.5" /><span className="hidden sm:inline">Delete</span>
                               </button>
-                            )}
-                            <button type="button" className="btn-ghost btn-sm !px-2.5" onClick={() => setModal({ type: 'editVideo', video: v })}>
-                              <Pencil className="h-4 w-4" /><span className="hidden sm:inline">Edit</span>
-                            </button>
-                            <button type="button" className="btn-danger btn-sm !px-2.5" onClick={() => confirmDeleteVideo(v, g.course?.title)}>
-                              <Trash2 className="h-4 w-4" /><span className="hidden sm:inline">Delete</span>
-                            </button>
-                            <Menu width="w-44" trigger={() => <button type="button" className="btn-ghost btn-sm !px-2" aria-label="More options">⋯</button>}>
-                              <MenuItem icon={ArrowUp} onClick={() => act(() => api.post(`/trainer/videos/${v._id}/move`, { direction: 'up' }))}>Move earlier</MenuItem>
-                              <MenuItem icon={ArrowDown} onClick={() => act(() => api.post(`/trainer/videos/${v._id}/move`, { direction: 'down' }))}>Move later</MenuItem>
-                              <MenuItem icon={Trash2} danger onClick={() => confirmDeleteVideo(v, g.course?.title)}>Delete</MenuItem>
-                            </Menu>
+                              <Menu width="w-44" trigger={() => <button type="button" className="btn-ghost btn-sm h-8 w-8 !p-0 rounded-lg justify-center" aria-label="More options" title="More options">⋯</button>}>
+                                <MenuItem icon={ArrowUp} onClick={() => act(() => api.post(`/trainer/videos/${v._id}/move`, { direction: 'up' }))}>Move earlier</MenuItem>
+                                <MenuItem icon={ArrowDown} onClick={() => act(() => api.post(`/trainer/videos/${v._id}/move`, { direction: 'down' }))}>Move later</MenuItem>
+                                <MenuItem icon={Trash2} danger onClick={() => confirmDeleteVideo(v, g.course?.title)}>Delete</MenuItem>
+                              </Menu>
+                            </div>
                           </div>
                         </li>
                       ))}
